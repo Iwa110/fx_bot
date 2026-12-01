@@ -9,13 +9,16 @@ Usage:
     1. 有効な全ブローカーに順次接続
     2. 直近N日のクローズ済みポジションを取得
     3. optimizer/history.csv に追記（ticket重複除外）
-    4. add -> commit -> pull --rebase -> push
-       (unstaged changes を先に commit してから rebase することで競合を回避)
+    4. add -> commit -> pull --rebase --autostash -> push
+       (unstaged changes を先に commit してから rebase することで競合を回避。
+        stash/pull/pop を別コマンドに分けると、その間に稼働中デーモンが
+        heartbeat.json 等を書き込んでrebaseが失敗するレースが発生するため、
+        --autostash で1コマンドに統合し、さらに失敗時は数回リトライする)
 
 IPC注意: ブローカー間は mt5.shutdown() で都度切断してから次に接続する。
 """
 
-import sys, os, argparse, subprocess
+import sys, os, argparse, subprocess, time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -186,12 +189,21 @@ def merge_with_csv(df_new: pd.DataFrame) -> tuple[pd.DataFrame, int]:
 # ── git push ──────────────────────────────────────────────────────────
 def git_push(added: int) -> bool:
     """
-    処理順: add -> commit -> pull --rebase -> push
+    処理順: add -> commit -> pull --rebase --autostash -> push
     pull --rebase を先にすると unstaged changes で失敗するため、
     先に add/commit を済ませてからリベースする。
+
+    stash / pull --rebase / stash pop を別々の subprocess 呼び出しに分けると、
+    その間に稼働中デーモン(grid_monitor等)がheartbeat.json等の追跡済み
+    ファイルを書き込み、2回目の「unstaged changes」でrebaseが失敗する
+    レースコンディションが発生し得る(2026-11-30に実際に発生)。
+    --autostash は stash/rebase/popを単一のgitコマンド内で行うためこの
+    レースウィンドウを大幅に縮小できる。それでも失敗した場合に備え、
+    数回リトライする。
     """
     repo  = str(BASE_DIR)
     today = datetime.now(JST).strftime('%Y-%m-%d')
+    MAX_PULL_RETRIES = 3
 
     def run(cmd: list[str]):
         try:
@@ -239,36 +251,26 @@ def git_push(added: int) -> bool:
         return False
     print(f'[git] OK   commit "{msg}"')
 
-    # Step 4: git stash (history.csv以外の未ステージ変更を退避)
-    #   history.csv は既に add/commit 済みなので、残る変更（log更新等）をstash。
-    #   stash しないと pull --rebase が "unstaged changes" で失敗する。
-    r_stash = run(['git', '-C', repo, 'stash'])
-    did_stash = r_stash.returncode == 0 and 'No local changes' not in (r_stash.stdout + r_stash.stderr)
-    if did_stash:
-        print('[git] OK   stash (unstaged changes saved)')
-
-    # Step 5: git pull --rebase
-    r = run(['git', '-C', repo, 'pull', '--rebase', 'origin', 'main'])
-    if r.returncode != 0:
-        print(f'[git] ERROR pull --rebase: {r.stderr.strip()}')
-        # リポジトリを壊さないよう rebase を中断してから返る
+    # Step 4-6: git pull --rebase --autostash (stash/rebase/popを1コマンドに統合)
+    #   未ステージの変更があれば自動でstash→rebase→popまで行うため、
+    #   別プロセスに分けた場合に生じるレースウィンドウがほぼ無くなる。
+    #   それでも稀に失敗した場合はrebaseを中断してリトライする。
+    for attempt in range(1, MAX_PULL_RETRIES + 1):
+        r = run(['git', '-C', repo, 'pull', '--rebase', '--autostash', 'origin', 'main'])
+        if r.returncode == 0:
+            print('[git] OK   pull --rebase --autostash origin main'
+                  + (f' (attempt {attempt})' if attempt > 1 else ''))
+            break
+        print(f'[git] WARN pull --rebase --autostash 失敗 (attempt {attempt}/{MAX_PULL_RETRIES}): '
+              f'{r.stderr.strip()}')
+        # rebase進行中なら中断（進行中でなければ何もせずエラーになるだけで害はない）
         abort = run(['git', '-C', repo, 'rebase', '--abort'])
         if abort.returncode == 0:
-            print('[git] WARN  rebase --abort 実行済み（次回実行時に自動回復可能）')
-        else:
-            print(f'[git] WARN  rebase --abort 失敗: {abort.stderr.strip()}')
-        if did_stash:
-            run(['git', '-C', repo, 'stash', 'pop'])
-        return False
-    print('[git] OK   pull --rebase origin main')
-
-    # Step 6: git stash pop
-    if did_stash:
-        r_pop = run(['git', '-C', repo, 'stash', 'pop'])
-        if r_pop.returncode == 0:
-            print('[git] OK   stash pop')
-        else:
-            print(f'[git] WARN  stash pop 失敗: {r_pop.stderr.strip()}')
+            print('[git] WARN  rebase --abort 実行済み')
+        if attempt == MAX_PULL_RETRIES:
+            print('[git] ERROR pull --rebase --autostash: リトライ上限到達')
+            return False
+        time.sleep(2)
 
     # Step 7: git push
     r = run(['git', '-C', repo, 'push', 'origin', 'main'])
