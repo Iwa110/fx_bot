@@ -49,9 +49,12 @@ STRATEGIES = {
     },
     'mr': {
         'script': os.path.join(BASE_DIR, 'mr_monitor.py'),
-        'instances': [['--pair', p, '--broker', b]
-                       for p in ('AUDCAD', 'CADCHF')
-                       for b in ('axiory', 'exness')],
+        'instances': (
+            [['--pair', p, '--broker', b]
+             for p in ('AUDCAD', 'CADCHF')
+             for b in ('axiory', 'exness')] +
+            [['--pair', 'AUDCAD', '--broker', 'oanda_live']]
+        ),
     },
     'news': {
         'script': os.path.join(BASE_DIR, 'news_monitor.py'),
