@@ -91,7 +91,7 @@ C:\Users\Administrator\fx_bot\
 - 2026-09-07 11:07:45 LIVE(oanda_live) magic=0 USDJPY buy 0.20lot -51,620円（ストップアウト、手動取引の失敗）
 - 2026-10-08 02:14:14 LIVE(oanda_live) magic=0 USDJPY buy 0.02lot -42円（意図した手動取引）
 
-## Top of mind（2026-10-10 圧縮版 / 圧縮前の全文は commit a8fd929 の CLAUDE.md 参照）
+## Top of mind（2026-12-03 更新 / 旧2026-10-10版は commit a8fd929 の CLAUDE.md 参照）
 
 ### 現役1: Grid 確定4本（相関クロス平均回帰, `vps/grid_monitor.py` v8）
 - 構成: AUDCAD 20260034(R-SMA1200+combo) / CADCHF 20260038(R-SMA1200, DD圧縮案cull0.6) / AUDNZD 20260036(R-SMA1200+combo) / EURGBP 20260035(combo+short_lot0.5+mom120=4+tp0.8)。combo=mom2.0+cull0.5+taper0.7。
@@ -99,13 +99,12 @@ C:\Users\Administrator\fx_bot\
 - 資本: 暦月basis req_cap_99/lot = AUDCAD691k / CADCHF2.27M / AUDNZD1.25M / EURGBP2.28M。等req_cap分散バスケットで月利30万=必要資本2.80M(相対lot 1.0/0.305/0.552/0.303)。
 - LIVE: 国内OANDA 2026-06-24 go-live(25倍・証拠金律速)。S0 lot AUDCAD0.15/CADCHF0.05/AUDNZD0.08/EURGBP0.05、維持率ガード150%。FS/DD閾値は LIVE lot でスケール。
 - 昇格(ペア別): 3ヶ月∧TP≥30∧FS最低1回発火∧実現PF>1.2 → lot×1.25(S1)。撤退: FS>設定×1.5 / 発火後PF<1.0 / 現DD>req_cap_99。
-- 2026-10-10 LIVE進捗: AUDCAD 88d/TP58/FS0/PF1.09・CADCHF 93d/TP26/PF0.88・AUDNZD 44d/TP9・EURGBP 107d/TP16/PF0.72(B48損)。全ペアFS未発火=昇格判定まだ不可。
-- 大半の日はCI(D1,14)>65未達でアイドル=設計通り。損失/大DDの時期は予測不能。
+- **2026-12-03 分析結果（全損失込み）**: Grid S0 E[週次]=-17,340円, DD99%=72%（制約の2.4倍）。Demo axiory/exness: AUDCAD/AUDNZD/CADCHF 撤退基準抵触(PF<1.0+Cull超過)。OANDA live: CADCHF PF=0.954 / EURGBP PF=0.479 要監視。Grid S0は負の期待値で週5,000円目標はMR_AC単独でのみ達成可能。詳細: `docs/lot_plan_2026-12.md`
 
-### 現役2: MR_AC（AUDCAD 4h 平均回帰・3段不等分割, `vps/mr_monitor.py`, magic=20260050, demo）
+### 現役2: MR_AC（AUDCAD 4h 平均回帰・3段不等分割, `vps/mr_monitor.py`, magic=20260050）
 - Z(SMA40/SD40) 2.0/2.5/3.0 で 0.2/0.3/0.5lot、MA一括決済、z_stop4.5、max_hold48本、ATR pct≥0.7でlot×0.5。BT full PF1.61 / OOS2.57(順風) / IS1.17。
-- demo実績(2026-10-10, クラスタ単位): n26 PF2.88 maxDD4.6万。昇格: 3ヶ月∧30約定∧SL発火∧PF>1.2。キルスイッチ: 12moPF<1.0 or maxDD>MC95≒43万円/lot。LIVE_LOT_SCALE=0(live拒否)。
-- 候補改善: deep-run TP `tp_zs≈[0.3,0,-0.3]`(PF1.61→1.75)はforward後に検討。scale-outはAUDCADに有害。
+- **2026-12-03 昇格判定: 全基準クリア** (104日/44本/SL発火/PF=2.15)。推奨 OANDA live 投入 lot=0.2 (E[w]=+5,789円, DD99%=17%, 維持率614%)。**LIVE_LOT_SCALE 0→1 変更は未実施** → 次回セッションで実施。
+- キルスイッチ: 12moPF<1.0 or maxDD>MC95≒43万円/lot。候補改善: deep-run TP `tp_zs≈[0.3,0,-0.3]`(PF1.61→1.75)はforward後に検討。scale-outはAUDCADに有害。
 
 ### 現役3: live監視（日次ルーティン）
 - `optimizer/daily_gate.py` が daily_step1 / grid_gate_review / mr_forward_review を実行し flags+summary をJSON出力。flags空なら通知のみで終了(`prompts/daily_analysis.md`)。

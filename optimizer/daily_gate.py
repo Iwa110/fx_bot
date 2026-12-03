@@ -25,6 +25,10 @@ flags 条件:
   - mr_ac_pf_low        : n>=30 トレード以降 live PF < 1.0。
   - mr_ac_demo_ratio    : n>=30 トレード以降 live 平均 < demo 平均x50%。
   - mr_ac_8w_pnl        : 直近8週損益合計 < 0。
+  - mr_ac_state_missing : state file(mr_monitor_state_AUDCAD_oanda_live.json)未同期。
+                          sync_history.py 後 git pull で解消。DD系フラグはスキップ。
+  - mr_ac_promote_ready : 昇格条件達成(A→B: 4週/n20/PF1.2/demo70%/DD6% /
+                          B→C: 12週/net42k/DD12%/残高52万)。lot変更+daemon再起動で移行可。
 
 Usage:
     python optimizer/daily_gate.py               # JSON (flags + summary)
@@ -97,15 +101,17 @@ def load_mr_stage_cfg() -> dict:
     return {}
 
 
-def load_mr_state_stage() -> tuple[str, dict]:
+def load_mr_state_stage() -> tuple[str, dict, bool]:
     """mr_monitor_state_AUDCAD_oanda_live.json から current_stage と state を読む。
-    ファイルが無い / 読めない場合はデフォルト stage='A' / 空dict。"""
+    戻り値: (stage, state_dict, found). found=False なら state_dict は空dict。"""
     try:
         with open(MR_AC_STATE_FILE, encoding='utf-8') as f:
             state = json.load(f)
-        return state.get('current_stage', 'A'), state
+        return state.get('current_stage', 'A'), state, True
+    except FileNotFoundError:
+        return 'A', {}, False
     except Exception:
-        return 'A', {}
+        return 'A', {}, False
 
 
 def load_grid_constants() -> tuple[dict, dict]:
@@ -260,7 +266,13 @@ def check_mr_ac_stage(flags: list) -> str:
     """MR_AC OANDA live の段階別DD / PF / demo比 / 週次PnL を検査して flags に追記。
     実現PnL累積を equity の代理指標とするため、未実現損益分のラグがある。"""
     stage_cfg  = load_mr_stage_cfg()
-    stage, state = load_mr_state_stage()
+    stage, state, state_found = load_mr_state_stage()
+
+    if not state_found:
+        flags.append({'type': 'mr_ac_state_missing',
+                      'detail': (f'state file 未同期: {MR_AC_STATE_FILE.name}。'
+                                 'sync_history.py 実行後 git pull で解消。'
+                                 'DD系フラグ(hard_stop/dd_warn)はスキップ。')})
 
     # mr_ac_weekly_report は同じ optimizer/ にあるので直接 import
     sys.path.insert(0, str(OPT_DIR))
@@ -278,12 +290,12 @@ def check_mr_ac_stage(flags: list) -> str:
     if n == 0:
         return f'MR_AC stage={stage} n=0 待機中'
 
-    # (b) ハード停止DD 接近/到達
+    # (b) ハード停止DD 接近/到達(state_found=True かつ peak_equity_stage > 0 の時のみ)
     cfg = stage_cfg.get(stage, {})
     hard_dd_pct = cfg.get('hard_stop_dd_pct', 0.10)
     peak_dd     = r['peak_dd_jpy']
-    peak_equity = float(state.get('peak_equity_stage', 0))
-    if peak_equity > 0:
+    peak_equity = float(state.get('peak_equity_stage', 0)) if state_found else 0.0
+    if state_found and peak_equity > 0:
         dd_ratio = peak_dd / peak_equity
         if dd_ratio >= hard_dd_pct:
             flags.append({'type': 'mr_ac_hard_stop',
@@ -314,8 +326,88 @@ def check_mr_ac_stage(flags: list) -> str:
         flags.append({'type': 'mr_ac_8w_pnl',
                       'detail': f'stage={stage} 直近8週PnL={last8w:,.0f}円 < 0'})
 
+    # 昇格準備チェック
+    _check_mr_ac_promote_ready(r, stage, state_found, state, peak_equity, flags)
+
     return (f'MR_AC stage={stage} n={n} PF={r["live_pf"]:.2f} '
             f'DD{peak_dd / 1e4:.1f}万 8w={last8w:+,.0f}円')
+
+
+def _check_mr_ac_promote_ready(r: dict, stage: str, state_found: bool,
+                                state: dict, peak_equity: float, flags: list):
+    """MR_AC OANDA live の昇格条件チェック。達成時に mr_ac_promote_ready を追加。
+    条件(strategy_spec / lot_plan_2026-12.md rev.3 昇格基準):
+      A→B: 4週以上 ∧ n>=20 ∧ live PF>=1.2 ∧ demo比>=70% ∧ 実現DD<=6%
+      B→C: 12週以上 ∧ 累計net>=42,000円 ∧ 実現DD<=12% ∧ 残高>=520,000円
+    DD は peak_dd_jpy / peak_equity (state_found=True の時のみ評価)。
+    """
+    n       = r['n_live_clusters']
+    n_weeks = len(r.get('weekly_detail', []))
+    pf      = r['live_pf']
+    net     = r['live_net_jpy']
+    peak_dd = r['peak_dd_jpy']
+    demo_ratio = r.get('demo_ratio')
+
+    if stage == 'A':
+        # A→B 条件
+        dd_ok = True
+        if state_found and peak_equity > 0:
+            dd_ok = (peak_dd / peak_equity) <= 0.06
+        elif not state_found:
+            dd_ok = False   # DD評価不可は条件未達扱い
+        conds = {
+            'weeks>=4': n_weeks >= 4,
+            'n>=20':    n >= 20,
+            'PF>=1.2':  pf >= 1.2,
+            'demo>=70%': demo_ratio is not None and demo_ratio >= 0.7,
+            'DD<=6%':   dd_ok,
+        }
+        if all(conds.values()):
+            flags.append({'type': 'mr_ac_promote_ready',
+                          'detail': (f'A→B 昇格条件達成: {n_weeks}週/{n}T/PF{pf:.2f}/'
+                                     f'demo{(demo_ratio or 0):.0%}/DD条件OK。'
+                                     f'lot 0.1→0.2 & daemon再起動で移行可。')})
+        else:
+            unmet = [k for k, v in conds.items() if not v]
+            # 達成から1条件だけ欠けている時だけ接近通知(情報としてcontextへ入るのみ=フラグ不追加)
+
+    elif stage == 'B':
+        # B→C 条件: 残高は account_snapshot.csv から取得
+        balance = _get_live_balance()
+        dd_ok = True
+        if state_found and peak_equity > 0:
+            dd_ok = (peak_dd / peak_equity) <= 0.12
+        elif not state_found:
+            dd_ok = False
+        conds = {
+            'weeks>=12': n_weeks >= 12,
+            'net>=42k':  net >= 42000,
+            'DD<=12%':   dd_ok,
+            'bal>=520k': balance is None or balance >= 520000,
+        }
+        if all(conds.values()):
+            bal_str = f'{balance:,.0f}円' if balance is not None else 'na'
+            flags.append({'type': 'mr_ac_promote_ready',
+                          'detail': (f'B→C 昇格条件達成: {n_weeks}週/net{net:,.0f}円/'
+                                     f'DD条件OK/残高{bal_str}。'
+                                     f'lot 0.2→0.3 & daemon再起動で移行可。')})
+
+
+def _get_live_balance() -> float | None:
+    """account_snapshot.csv から LIVE 口座の最新残高を取得。なければ None。"""
+    if not SNAPSHOT_CSV.exists():
+        return None
+    try:
+        s = pd.read_csv(SNAPSHOT_CSV)
+        s = s[s['broker'] == LIVE_BROKER]
+        if s.empty or 'balance' not in s.columns:
+            return None
+        s = s.dropna(subset=['balance'])
+        if s.empty:
+            return None
+        return float(s.iloc[-1]['balance'])
+    except Exception:
+        return None
 
 
 def check_grid_promotion(df: pd.DataFrame, today, flags: list) -> list:
