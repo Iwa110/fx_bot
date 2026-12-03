@@ -6,17 +6,25 @@ daily_step1.py / grid_gate_review.py / mr_forward_review.py を順に実行し�
 flags が空なら summary をそのまま通知して終了してよい(prompts/daily_analysis.md)。
 
 flags 条件:
-  - script_error   : 3スクリプトのいずれかが非0終了 / JSON解析失敗
-  - fs_slippage    : LIVE Grid の float-stop(_FS) 実損 > 設定(FLOAT_STOP×LIVE_LOT)×1.3
-  - unexpected_trade: LIVE で想定外の magic/symbol(既知の手動取引は除外)
-  - margin         : LIVE でストップアウト([so ...])発生 / account_snapshot.csv の維持率<閾値
-  - mr_kill        : MR_AC / MR_CC キルスイッチ(12moPF<1.0 or maxDD>MC95)。BASKET(両ペア合算,
-                     strategy_spec.md§16)のバックストップも同じ flag type で検出する。
-  - grid_promote   : LIVE Grid ペアが昇格条件(3ヶ月∧TP≥30∧FS発火∧PF>1.2)を達成
-  - heartbeat_stale: vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを
-                     vps/heartbeat.json(sync_history.py経由で1日1回同期)から検出。
-                     Discord通知(VPS側, summary_notify.py)と独立した第2の通知経路。
-                     同期は1日1回のため最大で前回sync以降+本チェック実行までのラグがある。
+  - script_error        : 3スクリプトのいずれかが非0終了 / JSON解析失敗
+  - fs_slippage         : LIVE Grid の float-stop(_FS) 実損 > 設定(FLOAT_STOP×LIVE_LOT)×1.3
+  - unexpected_trade    : LIVE で想定外の magic/symbol(既知の手動取引は除外)
+  - margin              : LIVE でストップアウト([so ...])発生 / account_snapshot.csv の維持率<閾値
+  - mr_kill             : MR_AC / MR_CC キルスイッチ(12moPF<1.0 or maxDD>MC95)。BASKET(両ペア合算,
+                          strategy_spec.md§16)のバックストップも同じ flag type で検出する。
+  - grid_promote        : LIVE Grid ペアが昇格条件(3ヶ月∧TP≥30∧FS発火∧PF>1.2)を達成
+  - heartbeat_stale     : vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを
+                          vps/heartbeat.json(sync_history.py経由で1日1回同期)から検出。
+                          Discord通知(VPS側, summary_notify.py)と独立した第2の通知経路。
+                          同期は1日1回のため最大で前回sync以降+本チェック実行までのラグがある。
+  - grid_live_new_entry : LIVE_ENTRY_STOPPED 有効化(2026-12-03 23:15 JST)以降に Grid magic で
+                          open_time が存在するトレードを検出。想定外の新規エントリー。
+  - mr_ac_hard_stop     : MR_AC OANDA live の実現PnL累積DDがステージ別ハード停止閾値に到達
+                          (A:10% / B:20% / C:28% of peak_equity_stage)。
+  - mr_ac_dd_warn       : 同閾値の 80% に到達(接近警告)。
+  - mr_ac_pf_low        : n>=30 トレード以降 live PF < 1.0。
+  - mr_ac_demo_ratio    : n>=30 トレード以降 live 平均 < demo 平均x50%。
+  - mr_ac_8w_pnl        : 直近8週損益合計 < 0。
 
 Usage:
     python optimizer/daily_gate.py               # JSON (flags + summary)
@@ -52,6 +60,15 @@ MR_PAIRS = {'AUDCAD': 'MR', 'CADCHF': 'MR_CC'}      # mr_forward_review --pair /
 # 確定Grid 4本(LIVE で想定する magic/symbol)
 LIVE_GRID = {20260034: 'AUDCAD', 20260038: 'CADCHF', 20260036: 'AUDNZD', 20260035: 'EURGBP'}
 
+# MR_AC OANDA live 監視
+MR_AC_MAGIC  = 20260050
+MR_AC_SYMBOL = 'AUDCAD'
+MR_MONITOR   = REPO / 'vps' / 'mr_monitor.py'
+MR_AC_STATE_FILE = VPS_DIR / ('mr_monitor_state_' + MR_AC_SYMBOL + '_' + LIVE_BROKER + '.json')
+# LIVE_ENTRY_STOPPED を有効化した時刻(UTC)。これ以降の Grid LIVE open_time は逸脱。
+_LIVE_ENTRY_STOP_UTC = datetime(2026, 12, 3, 14, 15, 0, tzinfo=timezone.utc)
+_MR_AC_DD_WARN_RATIO = 0.8  # ハード停止閾値の何割で接近警告を出すか
+
 # 自動売買と無関係と確認済みの手動取引(CLAUDE.md「既知の手動取引」) (open or close time, magic, symbol)
 KNOWN_MANUAL = {
     ('2026-09-07 11:07:45', 0, 'USDJPY'),
@@ -65,6 +82,30 @@ def is_known_manual(r) -> bool:
         if pd.notna(t) and (t.strftime('%Y-%m-%d %H:%M:%S'), int(r['magic']), r['symbol']) in KNOWN_MANUAL:
             return True
     return False
+
+
+def load_mr_stage_cfg() -> dict:
+    """mr_monitor.py から STAGE_CFG を AST で読む。失敗時は空dict。"""
+    try:
+        tree = ast.parse(MR_MONITOR.read_text(encoding='utf-8'))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                if getattr(node.targets[0], 'id', None) == 'STAGE_CFG':
+                    return ast.literal_eval(node.value)
+    except Exception:
+        pass
+    return {}
+
+
+def load_mr_state_stage() -> tuple[str, dict]:
+    """mr_monitor_state_AUDCAD_oanda_live.json から current_stage と state を読む。
+    ファイルが無い / 読めない場合はデフォルト stage='A' / 空dict。"""
+    try:
+        with open(MR_AC_STATE_FILE, encoding='utf-8') as f:
+            state = json.load(f)
+        return state.get('current_stage', 'A'), state
+    except Exception:
+        return 'A', {}
 
 
 def load_grid_constants() -> tuple[dict, dict]:
@@ -197,6 +238,86 @@ def check_heartbeat_staleness(flags: list) -> str:
         return 'err'
 
 
+def check_grid_live_new_entries(df: pd.DataFrame, flags: list):
+    """LIVE_ENTRY_STOPPED 有効化以降に Grid magic で open_time が存在するトレードを検査。
+    history.csv は決済済みトレードのみ含むため、発覚はクローズ後になるラグがある。"""
+    live = df[df['live'] & df['magic'].isin(LIVE_GRID.keys())]
+    if live.empty:
+        return
+    ot = live['open_time']
+    if ot.dt.tz is None:
+        ot = ot.dt.tz_localize('UTC')
+    new = live[ot >= _LIVE_ENTRY_STOP_UTC]
+    if new.empty:
+        return
+    by_sym = new.groupby('symbol').size().to_dict()
+    flags.append({'type': 'grid_live_new_entry',
+                  'detail': (f'LIVE_ENTRY_STOPPED 後に Grid 新規建玉 {len(new)}件: {by_sym} '
+                             f'(最古 open={ot[new.index].min()})')})
+
+
+def check_mr_ac_stage(flags: list) -> str:
+    """MR_AC OANDA live の段階別DD / PF / demo比 / 週次PnL を検査して flags に追記。
+    実現PnL累積を equity の代理指標とするため、未実現損益分のラグがある。"""
+    stage_cfg  = load_mr_stage_cfg()
+    stage, state = load_mr_state_stage()
+
+    # mr_ac_weekly_report は同じ optimizer/ にあるので直接 import
+    sys.path.insert(0, str(OPT_DIR))
+    try:
+        import mr_ac_weekly_report as _mr_rep
+        r = _mr_rep.build_report(n_weeks=8)
+    except Exception as e:
+        flags.append({'type': 'script_error', 'detail': f'mr_ac_weekly_report: {e!r}'})
+        return f'MR_AC stage={stage} report_err'
+
+    if 'error' in r:
+        return f'MR_AC stage={stage} {r["error"]}'
+
+    n = r['n_live_clusters']
+    if n == 0:
+        return f'MR_AC stage={stage} n=0 待機中'
+
+    # (b) ハード停止DD 接近/到達
+    cfg = stage_cfg.get(stage, {})
+    hard_dd_pct = cfg.get('hard_stop_dd_pct', 0.10)
+    peak_dd     = r['peak_dd_jpy']
+    peak_equity = float(state.get('peak_equity_stage', 0))
+    if peak_equity > 0:
+        dd_ratio = peak_dd / peak_equity
+        if dd_ratio >= hard_dd_pct:
+            flags.append({'type': 'mr_ac_hard_stop',
+                          'detail': (f'stage={stage} DD到達 {dd_ratio:.1%} >= {hard_dd_pct:.0%} '
+                                     f'peak_dd={peak_dd:,.0f}円 peak_eq={peak_equity:,.0f}円')})
+        elif dd_ratio >= hard_dd_pct * _MR_AC_DD_WARN_RATIO:
+            flags.append({'type': 'mr_ac_dd_warn',
+                          'detail': (f'stage={stage} DD接近 {dd_ratio:.1%} '
+                                     f'>= {hard_dd_pct:.0%}x{_MR_AC_DD_WARN_RATIO:.0%} '
+                                     f'peak_dd={peak_dd:,.0f}円 peak_eq={peak_equity:,.0f}円')})
+
+    # (c) 30トレード以降 live PF<1.0
+    if n >= 30 and r['live_pf'] < 1.0:
+        flags.append({'type': 'mr_ac_pf_low',
+                      'detail': f'stage={stage} n={n} live PF={r["live_pf"]:.2f} < 1.0'})
+
+    # (d) 1トレード平均 < demo×50%
+    demo_ratio = r.get('demo_ratio')
+    if n >= 30 and demo_ratio is not None and demo_ratio < 0.5:
+        flags.append({'type': 'mr_ac_demo_ratio',
+                      'detail': (f'stage={stage} n={n} live/demo={demo_ratio:.2f} < 50% '
+                                 f'live_avg={r["live_avg_per_trade"]:,.0f} '
+                                 f'demo_scaled={r["demo_avg_scaled"]:,.0f}円')})
+
+    # (e) 直近8週損益<0
+    last8w = r['last_8w_pnl_jpy']
+    if len(r.get('weekly_detail', [])) >= 8 and last8w < 0:
+        flags.append({'type': 'mr_ac_8w_pnl',
+                      'detail': f'stage={stage} 直近8週PnL={last8w:,.0f}円 < 0'})
+
+    return (f'MR_AC stage={stage} n={n} PF={r["live_pf"]:.2f} '
+            f'DD{peak_dd / 1e4:.1f}万 8w={last8w:+,.0f}円')
+
+
 def check_grid_promotion(df: pd.DataFrame, today, flags: list) -> list:
     """LIVE 確定Grid ペア別の昇格進捗。達成ペアは flag。進捗文字列を返す。"""
     prog = []
@@ -277,6 +398,7 @@ def main():
     try:
         df = load_history()
         check_live(df, since, flags)
+        check_grid_live_new_entries(df, flags)
         grid_prog = check_grid_promotion(df, today, flags)
         t = df[df['date_jst'] == today]
         live_today = float(t[t['live']]['profit'].sum())
@@ -286,6 +408,7 @@ def main():
         flags.append({'type': 'script_error', 'detail': f'history.csv解析: {e!r}'})
     margin = check_margin_snapshot(since, flags)
     heartbeat = check_heartbeat_staleness(flags)
+    mr_ac_txt = check_mr_ac_stage(flags)
 
     # ── 3) MR_AC / MR_CC キルスイッチ ──
     mr_txts = []
@@ -329,7 +452,8 @@ def main():
         'flags': flags,
         'summary': summary,
         'context': {'live_window_since': str(since), 'margin_level': margin,
-                    'grid_live_progress': grid_prog, 'heartbeat': heartbeat},
+                    'grid_live_progress': grid_prog, 'heartbeat': heartbeat,
+                    'mr_ac_live': mr_ac_txt},
     }
     if args.verbose:
         result['raw'] = raw
