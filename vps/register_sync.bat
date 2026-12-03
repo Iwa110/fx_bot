@@ -7,9 +7,17 @@ REM Tasks registered:
 REM   FX_Sync_History  19:50 JST - sync history.csv from MT5 and git push
 REM     -> Claude routine on cloud analyzes at 20:00 JST and pushes to iPhone
 REM
-REM WHY /ru Administrator /it /rl HIGHEST:
-REM   MT5 Python IPC requires the same user session AND elevated privileges.
-REM   (same reason as register_brokers.bat)
+REM WHY /ru Administrator /rl HIGHEST (not /it):
+REM   MT5 Python IPC requires elevated privileges.
+REM   /it (Interactive Only) was removed because it prevents execution after VPS reboot
+REM   when no user session exists. Windows Updates cause unattended reboots and can
+REM   leave the task unexecuted for days (confirmed: 2026-10-23 to 2026-11-28, 36 days).
+REM   After this change, the task can fire without an active desktop session.
+REM   MT5 path_only mode (oanda_live) and credentials mode (axiory/exness) both work
+REM   headlessly; if MT5 terminals are not yet running the script logs an error and exits
+REM   cleanly. process_watcher.py ONLOGON trigger restarts daemons on login.
+REM   StartWhenAvailable=true (set via PowerShell below) ensures missed runs execute
+REM   as soon as the VPS recovers.
 
 set BAT_DIR=C:\Users\Administrator\fx_bot\vps
 set VBS=%BAT_DIR%\run_hidden.vbs
@@ -35,18 +43,25 @@ schtasks /create ^
   /sc DAILY ^
   /st 19:50 ^
   /ru Administrator ^
-  /it ^
   /rl HIGHEST ^
   /f
 
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] %TASK_NAME% registration failed. Run as Administrator.
+    exit /b 1
+)
+
+REM Enable StartWhenAvailable so missed executions run after VPS reboot
+powershell -NoProfile -Command ^
+  "$t = Get-ScheduledTask -TaskName '%TASK_NAME%'; $s = $t.Settings; $s.StartWhenAvailable = $true; Set-ScheduledTask -TaskName '%TASK_NAME%' -Settings $s" 2>nul
+
 if %ERRORLEVEL% == 0 (
-    echo [OK] %TASK_NAME% registered: daily 19:50 JST
+    echo [OK] %TASK_NAME% registered: daily 19:50 JST, StartWhenAvailable=true
     echo      Log: C:\Users\Administrator\fx_bot\logs\sync_history.log
     echo.
     echo Check: schtasks /Query /TN "%TASK_NAME%" /FO LIST /V
 ) else (
-    echo [ERROR] %TASK_NAME% registration failed. Run as Administrator.
-    exit /b 1
+    echo [WARN] StartWhenAvailable update failed (non-fatal). Task still registered.
 )
 
 REM FX_Daily_Analysis タスクは削除済み（Claude routineに移行）
