@@ -35,6 +35,15 @@ C:\Users\Administrator\fx_bot\
 - 実RR乖離の原因確定: 実機はH1足ATR(比率≈3.7倍)、BT誤差あり
 - **10年BT(2016-2026, Dukascopy 5m, v29)結論: 全3ペア頑健エッジ無し**（下記Top of mind参照）。IS/OOS両方でPF>1.2の頑健条件を満たすペアは皆無。BBは長期では均衡〜負。実マネーのUSDJPY黒字(PF1.42)は短期窓の現象であり10年では再現しない。
 
+#### ★ EURJPY バグポジション事件②（2026-07-27 / axiory 19本）記録
+
+- **根本原因**: `manage_dynamic_exit()` の close リクエストに `'position': p.ticket` が欠落。ヘッジ口座(axiory)ではクローズではなく新規 SELL が毎分開設。2026-07-27 06:04〜06:22 JST に 19 本蓄積。
+- **修正**: PR #17 (2026-12-03) で `'position': p.ticket` 追加。
+- **バグポジション決済**: 2026-12-03 JST 22:xx に comment='manual_close_bug' で 19 本全決済（1本は前回クラッシュ時に先行決済済み）。
+  - 合計確定利益: **+4,641,560円**（SELL平均 ~186.39、決済値 ~173.49、EURJPY大幅下落で含み益）
+  - 1本目(ticket=44332222台)は先行決済・記録なし、残18本は一括決済記録あり。
+  - magic=20250001 で history.csv には自動sync時に記録される見込み。
+
 #### ★ EURJPY バグポジション事件（2026-06-05〜06-08）記録
 - **根本原因（v29修正済）**: `is_in_cooldown` が `DEAL_REASON_SL` のみ対象だったため、T_max強制決済（`DEAL_REASON_EXPERT` / comment=`BB_time_stop`）後にクールダウンが発動せず、未反転BBシグナルへ毎分(Task Scheduler)即時再エントリー→T_max決済→再エントリーを反復。
 - **発生日時**: 2026-06-05 UTC 11〜12時（NFP発表時間帯）
