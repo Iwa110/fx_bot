@@ -1,6 +1,12 @@
 """
-grid_monitor.py - Multi-pair Grid Strategy monitor v8
+grid_monitor.py - Multi-pair Grid Strategy monitor v9
 Bi-directional grid: Long and Short run concurrently (per dir_mode).
+
+v9 changes (2026-12-03):
+  LIVE_ENTRY_STOPPED = True: freeze new entries on live broker for all 4 pairs
+  (AUDCAD/CADCHF/AUDNZD/EURGBP). Existing positions drain via TP / float-stop.
+  Demo brokers (axiory/exness) continue logging and entering normally.
+  Flip this flag to False to resume live entries.
 
 v8 changes (2026-06-13; backtests under optimizer/grid_dd_reduction_bt.py,
 grid_dirbias_improve_bt.py, grid_event_trend_gate_bt.py, grid_exit_lot_bt.py,
@@ -232,6 +238,9 @@ MAX_LEVELS     = 7
 CI_TH          = CI_THRESHOLD
 BROKER_KEY     = 'axiory'
 CLOSE_ONLY     = False   # --close-only: manage exits only, never open new entries (drain mode)
+# 2026-12-03 rev.3: freeze new entries on OANDA live while existing positions drain.
+# Demo continues normal entry. Set False to resume live entries.
+LIVE_ENTRY_STOPPED = True
 # v8 feature globals
 DIR_MODE       = 'both'
 SMA_PERIOD     = None
@@ -657,7 +666,8 @@ def main_loop() -> None:
         ('  taper=' + str(TAPER) if TAPER else '') +
         ('  short_lot=' + str(SHORT_LOT_MULT) if SHORT_LOT_MULT != 1.0 else '') +
         ('  tp_mult=' + str(TP_MULT) if TP_MULT != 1.0 else '') +
-        ('  CLOSE_ONLY(drain)' if CLOSE_ONLY else '') +
+        ('  CLOSE_ONLY(drain)' if CLOSE_ONLY else
+         '  LIVE_ENTRY_STOPPED' if LIVE_ENTRY_STOPPED and is_live_broker(BROKER_KEY) else '') +
         '  float_stop=' + str(int(FLOAT_STOP_JPY)) +
         '  interval=' + str(LOOP_INTERVAL) + 's')
 
@@ -947,11 +957,15 @@ def main_loop() -> None:
                         log('filter_block ' + reason)
                     _last_filter_block = _cycle
 
-            # ── Execute entries (skipped entirely in CLOSE_ONLY drain mode) ──
+            # ── Execute entries (skipped in CLOSE_ONLY drain mode or live freeze) ──
+            _live_frozen = LIVE_ENTRY_STOPPED and is_live_broker(BROKER_KEY)
             if CLOSE_ONLY:
                 if long_count == 0 and short_count == 0 and _cycle % HB_CYCLES == 0:
-                    log('close_only flat: no GBPJPY/grid positions remain '
-                        '(safe to stop this daemon)')
+                    log('close_only flat: no grid positions remain (safe to stop this daemon)')
+            elif _live_frozen:
+                if _cycle % HB_CYCLES == 0:
+                    log('live_entry_stopped: drain mode'
+                        ' long=' + str(long_count) + ' short=' + str(short_count))
             elif not entry_blocked:
                 if long_gated:
                     if place_order('LONG', grid_width, long_count + 1):

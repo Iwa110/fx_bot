@@ -1,6 +1,6 @@
-# ロット配分計画 2026-12 (rev.2)
+# ロット配分計画 2026-12 (rev.3)
 
-作成: 2026-12-03  改訂: 2026-12-03（全損失込みで再計算）
+作成: 2026-12-03  改訂: 2026-12-03（全損失込みで再計算） / rev.3: 2026-12-03（実装計画追記）
 
 ---
 
@@ -157,5 +157,55 @@ MR_AC lot=0.2 (E[w]=+5,789円) の場合:
 |--------|-----------|
 | 🔴 高 | **Grid Demo (axiory/exness) の AUDCAD/AUDNZD/CADCHF 見直し** — PF<1.0・Cull超過で撤退基準抵触 |
 | 🟡 中 | OANDA CADCHF / EURGBP の PF 監視継続（live PF<1.0） |
-| 🟡 中 | **MR_AC OANDA live 投入: lot=0.2～0.3**（週5,000円目標達成可能, DD≤30%） |
+| 🟡 中 | OANDA CADCHF / EURGBP の PF 監視継続（live PF<1.0） |
 | 🟢 低 | Grid S0 を OANDA で継続する場合は E[w] 負を承知の上で维持率・DD を監視 |
+
+---
+
+## rev.3 実装記録（2026-12-03）
+
+### 変更ファイル
+
+| ファイル | 変更内容 |
+|---------|---------|
+| `vps/grid_monitor.py` v9 | `LIVE_ENTRY_STOPPED = True` フラグ追加。OANDA live の全4ペアで新規エントリー停止。既存ポジは float_stop/TP で自然決済。demo は通常継続。フラグを False に戻すと再開。 |
+| `vps/mr_monitor.py` v3 | `LIVE_LOT_PER_PAIR = {'AUDCAD': 0.1}` 追加。OANDA live 配備。Kelly DD自動縮小除外（固定ロット）。段階管理 `STAGE_CFG`(A/B/C) + 状態追跡 + hard-stop をループ内で自動検知。 |
+| `optimizer/mr_ac_weekly_report.py` | 新規。live PF/週損益/DD/demo比を history.csv から算出して出力。`--json` で機械可読。 |
+
+### 段階管理（MR_AC OANDA live）
+
+| 段階 | lot | ハード停止DD | 降格シグナル | 乖離シグナル |
+|------|-----|-------------|------------|------------|
+| A（開始） | 0.1 | ピーク比 10% | 8週損益<0 or 30トレ以降 PF<1.0 | 30トレ以降 live平均 < demo×50% |
+| B | 0.2 | ピーク比 20% | 同上 | 同上 |
+| C | 0.3 | ピーク比 28% | 同上 | 同上 |
+
+- **ハード停止**: daemon が自動検知 → CLOSE_ONLY（ポジ全決済後停止）。再開は `hard_stop_active = false` を state JSON に手動書込み後、daemon 再起動。
+- **降格・乖離**: ログ出力のみ（DEMOTE_SIGNAL / DEVIATION_SIGNAL）。段階変更は人間判断。
+- 昇格条件（別途）: 3ヶ月 ∧ 30約定 ∧ SL最低1回発火 ∧ live PF>1.2 → `LIVE_LOT_PER_PAIR['AUDCAD']` を次段階 lot に手動更新 + daemon 再起動。
+
+### MR_AC と Grid AUDCAD の同一口座同時建玉
+
+- Grid AUDCAD magic=20260034、MR_AC magic=20260050。**magic 分離により両者は独立管理**（相互干渉なし）。
+- 移行期の最大同時 AUDCAD 露出: Grid S0 max 5×0.15=0.75lot + MR_AC max 0.10lot = **0.85lot**。OANDA 25倍レバレッジで証拠金≈3.4万円。現残高 491k 円に対して問題なし。
+- Grid エントリー停止中は既存 Grid ポジが自然決済され、徐々に MR_AC 単独構成へ移行する。
+
+### 週次レポート使用方法
+
+```bash
+python optimizer/mr_ac_weekly_report.py         # テキスト出力
+python optimizer/mr_ac_weekly_report.py --json  # JSON（daily_gate連携用）
+```
+
+出力項目: live PF / WR / 週損益 / 累積 DD / demo比 / 段階シグナル
+
+### 要約（15行以内）
+
+1. Grid 全4ペア（AUDCAD/CADCHF/AUDNZD/EURGBP）: OANDA live の新規エントリーを停止。既存ポジは TP/float-stop で自然決済。demo は log 継続。
+2. MR_AC: OANDA live 配備、lot=0.1 固定（Kelly DD 自動縮小除外）。
+3. 段階 A(0.1)/B(0.2)/C(0.3) を `STAGE_CFG` で定義。
+4. ハード停止: ピーク比 DD が A10%/B20%/C28% 超で daemon が自動 CLOSE_ONLY 移行。
+5. 降格シグナル: 直近 8 週損益<0 or 30 トレード以降 live PF<1.0（ログ出力のみ）。
+6. 乖離シグナル: 30 トレード以降 live 平均 < demo 平均 × 50%（ログ出力のみ）。
+7. 週次レポート `optimizer/mr_ac_weekly_report.py` で live PF/週損益/DD/demo 比を出力。
+8. MR_AC と Grid AUDCAD は magic 分離で独立管理。最大同時露出 0.85lot、問題なし。

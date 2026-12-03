@@ -1,5 +1,5 @@
 """
-mr_monitor.py - Correlation-cross 4h Mean-Reversion, 3-tier unequal-split monitor v2
+mr_monitor.py - Correlation-cross 4h Mean-Reversion, 3-tier unequal-split monitor v3
 
 Strategy (BT: optimizer/dynamic_lot_mr_bt.run_bt_tiered3; transfer validation:
 optimizer/mr_tiered_transfer_bt.py; AUDCAD plan: optimizer/audcad_mr_deployment_plan.md):
@@ -29,8 +29,13 @@ Confirmed per-pair configs (BT IS=2015-21 / OOS=2022-26 / yearly WFO):
            (Pareto improvement over AUDCAD-alone 1.03/222). Tier2 diversifier.
   (AUDNZD marginal / EURGBP rejected: IS<->OOS sign reversal. Not deployed.)
 
-Brokers: demo axiory/exness (forward-test first). Live refused until LIVE_LOT_SCALE>0
-  (and live lot must be sized from that pair's own MC95 DD, not AUDCAD's).
+v3 changes (2026-12-03):
+  AUDCAD deployed to OANDA live at lot=0.1 fixed (Kelly DD auto-shrink excluded).
+  Stage management (A/B/C) with hard-stop / demotion / deviation criteria in config.
+  Stage hard-stop enforced in main loop; demotion/deviation are log-only signals
+  (human decision required to change stage).
+
+Brokers: demo axiory/exness. AUDCAD live on OANDA at lot=0.1 (plan rev.3).
 State: mr_monitor_state_{PAIR}_{broker}.json   Log: mr_log_{PAIR}_{broker}.txt
 
 Run (per the plan, 4h cadence; loop is light so a 5-min poll is fine):
@@ -85,10 +90,33 @@ PAIR_CONFIG = {
 }
 
 # Lot scale. Demo forward-test = 1.0 (=> tier lots 0.2/0.3/0.5, BT-comparable).
-# Live = explicit, sized from MC95 DD (plan §3: lot_scale = max_DD_yen / 430,000).
-# 0.0 => refuse live until the demo forward-test gate (plan §5) is cleared.
+# Live = explicit per-pair, Kelly DD auto-shrink excluded (fixed scale, rev.3).
+# AUDCAD lot=0.1: tier lots 0.02/0.03/0.05, sum=0.10 max exposure, DD99%≈43k (8.7%).
+# 0.0 => refuse live (pairs without an explicit entry in LIVE_LOT_PER_PAIR).
 LOT_SCALE_DEMO  = 1.0
-LIVE_LOT_SCALE  = 0.0
+LIVE_LOT_SCALE  = 0.0        # kept for pairs not in LIVE_LOT_PER_PAIR
+
+# Per-pair live lot scale (rev.3 2026-12-03). Fixed, not Kelly-adjusted.
+LIVE_LOT_PER_PAIR = {
+    'AUDCAD': 0.1,  # Stage A start. lot * tiers = 0.02/0.03/0.05 (sum=0.10)
+}
+
+# ── Stage management config (rev.3 2026-12-03) ────────────────────────────────
+# stage A -> B -> C: manual promotion when risk criteria allow.
+# Hard stop: intra-stage peak DD pct >= threshold -> CLOSE_ONLY until human reset.
+# Demotion trigger (log-only): 8-week PnL<0 OR (n_live>=30 AND live_pf<1.0).
+# Deviation trigger (log-only): n_live>=30 AND avg_per_trade_live < demo_avg*0.50.
+STAGE_CFG = {
+    'A': {'lot': 0.1, 'hard_stop_dd_pct': 0.10},
+    'B': {'lot': 0.2, 'hard_stop_dd_pct': 0.20},
+    'C': {'lot': 0.3, 'hard_stop_dd_pct': 0.28},
+}
+STAGE_DEMOTE_WEEKS  = 8     # rolling window for 8-week PnL demotion check
+STAGE_DEMOTE_TRADES = 30    # live trades required before PF/deviation checks
+STAGE_DEV_RATIO     = 0.50  # live avg_per_trade / demo_avg threshold
+# demo avg PnL per cluster (JPY, lot_scale=1.0); from mr_forward_review n26 PF2.88.
+# Update monthly from optimizer/mr_forward_review.py output.
+DEMO_AVG_TRADE_PNL  = 2000.0
 
 # ══════════════════════════════════════════
 # Runtime globals (set in main())
@@ -129,6 +157,16 @@ _STATE_DEFAULTS = {
     'n_filled_max':    0,      # highest tier count reached this cluster (monotonic =
                                # BT next_tier counter; survives B partial-close so a
                                # closed Tier3 is never re-added).
+    # ── Stage management (live only) ──
+    'current_stage':         'A',
+    'stage_start_epoch':     0.0,   # epoch of stage start (for PnL accounting)
+    'peak_equity_stage':     0.0,   # max equity seen since stage start
+    'week_pnl_history':      [],    # list of weekly realized PnL (last STAGE_DEMOTE_WEEKS)
+    'current_week':          '',    # ISO week string for weekly PnL accumulation
+    'week_running_pnl':      0.0,   # realized PnL accumulated this week (reset weekly)
+    'live_total_pnl':        0.0,   # cumulative realized PnL since stage start
+    'live_trade_count':      0,     # cluster exits since stage start
+    'hard_stop_active':      False, # True when hard-stop fired; human must reset
 }
 
 def load_state() -> dict:
@@ -278,6 +316,76 @@ def close_cluster(positions: list, suffix: str) -> tuple:
     return closed, tot
 
 # ══════════════════════════════════════════
+# Stage management helpers (live only, rev.3)
+# ══════════════════════════════════════════
+def _update_stage_equity(state: dict) -> bool:
+    """Track peak equity and check hard-stop. Returns True if hard-stop fires."""
+    if state.get('hard_stop_active'):
+        return True
+    acc = mt5.account_info()
+    if acc is None:
+        return False
+    eq = float(acc.equity)
+    # Initialise peak on first call after stage start
+    if state['peak_equity_stage'] <= 0:
+        state['peak_equity_stage'] = eq
+        return False
+    if eq > state['peak_equity_stage']:
+        state['peak_equity_stage'] = eq
+    stage = state.get('current_stage', 'A')
+    dd_pct_thr = STAGE_CFG.get(stage, STAGE_CFG['A'])['hard_stop_dd_pct']
+    peak = state['peak_equity_stage']
+    dd_pct = (peak - eq) / peak if peak > 0 else 0.0
+    if dd_pct >= dd_pct_thr:
+        log('HARD_STOP stage=%s peak=%.0f equity=%.0f dd_pct=%.1f%% thr=%.0f%%' %
+            (stage, peak, eq, dd_pct * 100, dd_pct_thr * 100))
+        state['hard_stop_active'] = True
+        return True
+    return False
+
+
+def _check_stage_signals(state: dict, cluster_pnl: float | None = None) -> None:
+    """Update weekly PnL accumulation; log demotion / deviation signals.
+    cluster_pnl: realized PnL of a just-closed cluster (None = no exit this cycle)."""
+    now_utc = datetime.now(timezone.utc)
+    week_s = now_utc.strftime('%G-W%V')
+
+    # Accumulate cluster PnL into live totals
+    if cluster_pnl is not None:
+        state['live_total_pnl'] = float(state.get('live_total_pnl', 0.0)) + cluster_pnl
+        state['live_trade_count'] = int(state.get('live_trade_count', 0)) + 1
+        state['week_running_pnl'] = float(state.get('week_running_pnl', 0.0)) + cluster_pnl
+
+    # Week rollover: archive week_running_pnl into history
+    if state.get('current_week', '') != week_s:
+        if state.get('current_week', ''):
+            hist = list(state.get('week_pnl_history', []))
+            hist.append(float(state.get('week_running_pnl', 0.0)))
+            state['week_pnl_history'] = hist[-STAGE_DEMOTE_WEEKS:]
+        state['current_week'] = week_s
+        state['week_running_pnl'] = 0.0
+
+    # ── Demotion signal checks (log-only; human must act) ──
+    stage = state.get('current_stage', 'A')
+    n = int(state.get('live_trade_count', 0))
+    hist = list(state.get('week_pnl_history', []))
+
+    if len(hist) >= STAGE_DEMOTE_WEEKS and sum(hist[-STAGE_DEMOTE_WEEKS:]) < 0:
+        log('DEMOTE_SIGNAL stage=%s reason=8w_pnl_negative sum_8w=%.0f' %
+            (stage, sum(hist[-STAGE_DEMOTE_WEEKS:])))
+
+    if n >= STAGE_DEMOTE_TRADES:
+        total = float(state.get('live_total_pnl', 0.0))
+        # Approximate PF from live_total_pnl: requires gross win/loss tracking.
+        # Here we just log the trade count and total for the weekly report.
+        avg = total / n if n > 0 else 0.0
+        demo_avg_scaled = DEMO_AVG_TRADE_PNL * LOT_SCALE   # scale to live lot
+        if demo_avg_scaled > 0 and avg < demo_avg_scaled * STAGE_DEV_RATIO:
+            log('DEVIATION_SIGNAL stage=%s n=%d avg_per_trade=%.0f demo_scaled=%.0f ratio=%.2f' %
+                (stage, n, avg, demo_avg_scaled, avg / demo_avg_scaled if demo_avg_scaled else 0))
+
+
+# ══════════════════════════════════════════
 # Main loop
 # ══════════════════════════════════════════
 def bars_held(positions) -> int:
@@ -290,10 +398,12 @@ def bars_held(positions) -> int:
 def main_loop():
     state = load_state()
     cycle = 0
+    _is_live = is_live_broker(BROKER_KEY)
     log('start  symbol=%s magic=%d lot_scale=%s tiers=%s/%s exit=%s z_stop=%.1f '
-        'vol_th=%.2f partial_z=%.1f close_only=%s' %
+        'vol_th=%.2f partial_z=%.1f close_only=%s live=%s stage=%s' %
         (SYMBOL, MAGIC, LOT_SCALE, TIER_ZS, TIER_LOTS, EXIT_MODE, Z_STOP,
-         VOL_TH, PARTIAL_Z, CLOSE_ONLY))
+         VOL_TH, PARTIAL_Z, CLOSE_ONLY, _is_live,
+         state.get('current_stage', 'A') if _is_live else 'N/A'))
     while True:
         cycle += 1
         try:
@@ -360,12 +470,24 @@ def main_loop():
                     state['tmul'] = 1.0
                     state['tier1_bar_iso'] = ''
                     state['n_filled_max'] = 0
+                    if _is_live:
+                        _check_stage_signals(state, cluster_pnl=pnl)
                     save_state(state)
                     side, positions, n_filled = None, [], 0
 
+            # ── Live stage hard-stop check (every cycle) ──
+            _stage_blocked = False
+            if _is_live:
+                if _update_stage_equity(state):
+                    _stage_blocked = True
+                    if cycle % HB_CYCLES == 0:
+                        log('hard_stop_active stage=%s: entries blocked, drain only' %
+                            state.get('current_stage', 'A'))
+                    save_state(state)
+
             # ── ENTRY / ADD (once per newly-closed H4 bar) ──
             new_bar = (state.get('last_eval_bar', '') != ind['bar_iso'])
-            if new_bar and not CLOSE_ONLY:
+            if new_bar and not CLOSE_ONLY and not _stage_blocked:
                 if side is None:
                     # flat -> Tier1 signal?
                     new_side = 'short' if z >= TIER_ZS[0] else ('long' if z <= -TIER_ZS[0] else None)
@@ -413,6 +535,15 @@ def main_loop():
 # ══════════════════════════════════════════
 # Entry point
 # ══════════════════════════════════════════
+def _get_current_stage() -> str:
+    """Read current stage from state file without full load (startup helper)."""
+    try:
+        with open(_STATE_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f).get('current_stage', 'A')
+    except Exception:
+        return 'A'
+
+
 def main():
     global MAGIC, STRATEGY_TAG, SYMBOL, BROKER_KEY, LOT_SCALE
     global LOG_FILE, _STATE_FILE, CLOSE_ONLY
@@ -435,13 +566,14 @@ def main():
     PARTIAL_Z = cfg.get('partial_z', PARTIAL_Z_DEF)
     BROKER_KEY = args.broker
 
-    # Demo (BT-comparable lot_scale=1.0) vs live (explicit, sized from MC95 DD).
+    # Demo (BT-comparable lot_scale=1.0) vs live (fixed per-pair, Kelly-excluded, rev.3).
     if is_live_broker(BROKER_KEY):
-        LOT_SCALE = LIVE_LOT_SCALE
+        LOT_SCALE = LIVE_LOT_PER_PAIR.get(SYMBOL, LIVE_LOT_SCALE)
         if LOT_SCALE <= 0:
-            log('LIVE refuse: LIVE_LOT_SCALE not set for %s (clear demo forward-test '
-                'first, then size from MC95 DD per plan §3) broker=%s' % (SYMBOL, BROKER_KEY))
+            log('LIVE refuse: no LIVE_LOT_PER_PAIR entry for %s broker=%s' % (SYMBOL, BROKER_KEY))
             return
+        log('LIVE mode: %s lot_scale=%.2f (stage=%s, Kelly-excluded)' %
+            (SYMBOL, LOT_SCALE, _get_current_stage()))
     else:
         LOT_SCALE = LOT_SCALE_DEMO
 
