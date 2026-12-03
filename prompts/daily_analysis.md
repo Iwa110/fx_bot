@@ -29,6 +29,14 @@ python3 optimizer/daily_gate.py
 | `margin` | LIVE ストップアウト `[so ...]` / `account_snapshot.csv` 維持率<150% | 発生時刻・建玉状況を確認し、ロット/入金の具体策を提示 |
 | `mr_kill` | MR_AC 12moPF<1.0 or 実現maxDD>MC95(≒43万円) | `python3 optimizer/mr_forward_review.py` で詳細確認 → 停止&前提再検証を推奨 |
 | `grid_promote` | LIVE Grid ペアが 3ヶ月∧TP≥30∧FS発火∧PF>1.2 を達成 | 当該ペアの S0→S1（lot×1.25, `vps/grid_monitor.py` LIVE_LOT_PER_PAIR）移行を提案 |
+| `grid_live_new_entry` | LIVE_ENTRY_STOPPED 後に Grid magic の open_time を検出（逸脱） | `detail` に件数・ペアを確認。Grid daemon が再起動されたか・LIVE_ENTRY_STOPPED フラグが誤って False になっていないか VPS ログで確認し、原因特定まで当該 daemon を停止提案 |
+| `mr_ac_state_missing` | state file 未同期（VPS で sync_history.py 未実行 or git pull 未済） | VPS で `python sync_history.py` → ローカルで `git pull origin main` を促す。解消まで DD 系フラグはスキップ（ log のみ） |
+| `mr_ac_hard_stop` | MR_AC 実現DD がステージ閾値(A:10%/B:20%/C:28%)に到達 | daemon はすでに CLOSE_ONLY 移行済みの可能性が高い。VPS ログで `hard_stop_active=True` を確認。再開は state JSON の `hard_stop_active` を `false` に手動書き換え → daemon 再起動（提案のみ、実行はユーザー判断） |
+| `mr_ac_dd_warn` | 同閾値の 80% に到達（接近警告） | VPS ログで直近損益を確認し、連続損失中かトレンドか判断。段階降格を提案する（降格実行はユーザー判断） |
+| `mr_ac_pf_low` | n≥30 以降 live PF<1.0 | `mr_ac_weekly_report.py` で週次詳細を確認。8 週連続赤字なら DEMOTE_SIGNAL 併記。段階降格または一時停止を提案（提案のみ） |
+| `mr_ac_demo_ratio` | n≥30 以降 live 平均 < demo 平均×50% | スリッページ増大・価格環境変化の可能性。`mr_ac_weekly_report.py --weeks 12` で推移を確認。段階降格を提案（提案のみ） |
+| `mr_ac_8w_pnl` | 直近8週損益合計 < 0 | `mr_ac_weekly_report.py` で週次内訳を確認。損失の集中時期を特定。段階降格を提案（提案のみ） |
+| `mr_ac_promote_ready` | 昇格条件（A→B 或いは B→C）を全て満たした | `detail` に昇格先を確認。`vps/mr_monitor.py` の `LIVE_LOT_PER_PAIR['AUDCAD']` を次段階 lot に手動更新 → VPS で `git pull` → daemon 再起動を提案（提案のみ、実行はユーザー判断） |
 
 詳細が必要な時のみ `python3 optimizer/daily_gate.py --verbose`（3スクリプトの生出力を同梱）を使う。
 
