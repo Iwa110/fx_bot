@@ -81,6 +81,7 @@ C:\Users\Administrator\fx_bot\
 自動売買と無関係と確認済みの手動取引。日次分析で異常として再指摘しない（これ以外の新規magic=0/想定外取引は通常通り指摘する）。
 - 2026-09-07 11:07:45 LIVE(oanda_live) magic=0 USDJPY buy 0.20lot -51,620円（ストップアウト、手動取引の失敗）
 - 2026-10-08 02:14:14 LIVE(oanda_live) magic=0 USDJPY buy 0.02lot -42円（意図した手動取引）
+- 2026-12-02 11:43:51 LIVE(oanda_live) magic=0 CADCHF sell 0.05lot -24,773円（手動取引）
 
 ## Top of mind（2026-10-10 圧縮版 / 圧縮前の全文は commit a8fd929 の CLAUDE.md 参照）
 
