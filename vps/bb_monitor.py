@@ -947,6 +947,7 @@ def manage_dynamic_exit(logf, webhook):
                 'type':         close_type,
                 'price':        close_price,
                 'deviation':    20,
+                'position':     p.ticket,
                 'magic':        20250001,
                 'comment':      'BB_time_stop',
                 'type_time':    mt5.ORDER_TIME_GTC,
