@@ -16,7 +16,8 @@ flags 条件:
   - heartbeat_stale: vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを
                      vps/heartbeat.json(sync_history.py経由で1日1回同期)から検出。
                      Discord通知(VPS側, summary_notify.py)と独立した第2の通知経路。
-                     同期は1日1回のため最大で前回sync以降+本チェック実行までのラグがある。
+                     比較基準は本チェックの実行時刻ではなく sync時点(heartbeat.json内の
+                     最新値)。sync自体の長期停止は別途検出。
 
 Usage:
     python optimizer/daily_gate.py               # JSON (flags + summary)
@@ -169,7 +170,23 @@ def check_heartbeat_staleness(flags: list) -> str:
     """vps/heartbeat.json(sync_history.py経由で1日1回同期)から、
     vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを検出する。
     VPS側のDiscord通知(summary_notify.py)と独立した第2の通知経路。
-    同期ファイルが無い/古いだけでは異常ではない(sync自体が1日1回のため)。"""
+    同期ファイルが無い/古いだけでは異常ではない(sync自体が1日1回のため)。
+
+    heartbeat.json の値は VPS(Windows Server, ローカル時刻=JST)側で
+    datetime.now()(tz-naive)により記録されている。本関数はcloud側(UTC環境)で
+    実行されるため、両者を素朴に引き算すると実行環境のタイムゾーンに応じて
+    ずれる(例: 9時間の過小評価)。JSTは夏時間(DST)が存在しないため固定
+    オフセット+9で一意に確定できるが、比較の両辺を必ずtz-aware化してから
+    引き算することで、本関数の実行環境側のtzに依存しないようにする。
+
+    同期は1日1回のため、本チェックの実行タイミング(=本関数が呼ばれた瞬間の
+    「now」)を基準に比較すると、sync後に経過した時間がそのまま各daemonの
+    「停止時間」に上乗せされ、閾値(10〜15分)を毎日ほぼ必ず超えてしまう
+    (sync自体が古い/新しいだけでは異常ではないという本来の設計意図に反する)。
+    そのため比較基準には実行時の now ではなく、heartbeat.json 内の最新値
+    (=sync時点で最後に動いていたdaemonの時刻、sync完了時刻の近似)を使う。
+    sync自体が長期間止まっている(sync_ref が now から大きく離れている)場合は
+    別途 'sync自体の停止' として検出する。"""
     if not HEARTBEAT_JSON.exists():
         return 'na'
     try:
@@ -179,14 +196,24 @@ def check_heartbeat_staleness(flags: list) -> str:
         with open(HEARTBEAT_JSON, encoding='utf-8') as f:
             hb_data = json.load(f)
 
-        now = datetime.now()
+        def parse_jst(s: str) -> datetime:
+            return datetime.strptime(s, '%Y-%m-%d %H:%M:%S').replace(tzinfo=JST)
+
+        now = datetime.now(timezone.utc)
+        sync_ref = max(parse_jst(v) for v in hb_data.values())
+        sync_lag_min = (now - sync_ref).total_seconds() / 60
+        if sync_lag_min > 36 * 60:   # sync_history.py自体(1日1回)が長期停止
+            flags.append({'type': 'heartbeat_stale',
+                          'detail': f'sync自体が{sync_lag_min / 60:.1f}時間更新されていない'
+                                    '(sync_history.py停止の疑い)'})
+
         stale = []
         for script, threshold_min in hb.THRESHOLDS.items():
             last_str = hb_data.get(script)
             if not last_str:
                 continue   # 未記録(導入前/初回起動前)はここでは二重に騒がない
-            last = datetime.strptime(last_str, '%Y-%m-%d %H:%M:%S')
-            elapsed = (now - last).total_seconds() / 60
+            last = parse_jst(last_str)
+            elapsed = (sync_ref - last).total_seconds() / 60   # sync時点での停止時間
             if elapsed > threshold_min:
                 stale.append(script)
                 flags.append({'type': 'heartbeat_stale',
