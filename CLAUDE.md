@@ -127,6 +127,10 @@ C:\Users\Administrator\fx_bot\
   - CADCHF現行A の2026部分年fold PF0.74(1-7月,n小)=監視のみ。再評価トリガー: 2026年fold完結(年末) or CADCHFデモ実現PF<1.0。その際の確認は2026 foldのn+PFブートストラップCIのみ(OOS非消費)。
 - BB USDJPY / SMA_SQ / stat_arb / carry Grid(NZDJPY/USDJPY): demo・micro限定、スケール禁止(10年BTで頑健エッジ無し or carry-crashテール)。
 
+### 計測: USDJPY実スプレッド（2026-12-04実装, 発注なし）
+- `vps/spread_logger.py`(平日06:45-07:30/09:45-10:40 JST毎秒) + `vps/spread_summary.py`(土10:30週次)。仲値前ロング判断の前提データ。
+- **VPS未デプロイ**: pull → `pip install jpholiday` → `register_spread_logger.bat` 管理者実行。手順 `docs/spread_logger.md`。
+
 ### 墓場（Close確定・再提案しない / 詳細は commit a8fd929）
 - COT(20260020): IS/OOS未検証・axiory n5 PF0.41 net-2.9万 → 2026-10-10 停止完了。`vps/cot_monitor.py` v3に`--close-only`追加、`vps/stop_cot.bat`でVPS上のデーモン停止済み(Task Scheduler登録は元々無し)・MT5で該当ポジション無しを確認済み。再稼働するには明示的な再承認が必要(`cot_monitor.bat`/`restart_cot.bat`に警告ヘッダあり)。
 - BB逆張り10年BT(全ペアOOS PF<1.0) / SMA Squeeze 10年BT(IS赤字) / 順張り4戦略1h・日足週足トレンド / Grid救済不可(GBPJPY/CHFJPY/EURUSD/EURCHF)
