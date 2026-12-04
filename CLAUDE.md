@@ -80,6 +80,12 @@ C:\Users\Administrator\fx_bot\
 ## GitHub運用
 - Repo: https://github.com/Iwa110/fx_bot (Public)
 - VPS更新フロー: commit/push → VPS側でgit pull
+- **Git認証(2026-12-04変更): PATは全廃 → SSHデプロイキー(fx_bot専用・書込可)**
+  - origin: `git@github-fxbot:Iwa110/fx_bot.git`(各機の `~/.ssh/config` の Host `github-fxbot`)
+  - 鍵: Mac `~/.ssh/fx_bot_mac` / VPS `C:\Users\Administrator\.ssh\fx_bot_vps`(VPSのタスクスケジューラ実行ユーザーもAdministratorであること)
+  - HTTPS+トークンのURLに戻さない。トークンをコード・URL・コマンド・出力に書かない/表示しない
+  - デプロイキーはgitのpull/pushのみ。PR作成・GitHub APIは不可 → Macは `gh`(OAuth)、VPSは gh なし
+  - 週次ループ(クラウドの定期実行タスク)はクラウド側のGitHub連携でpush/PRするため、この鍵とは無関係
 - Raw URL: https://raw.githubusercontent.com/Iwa110/fx_bot/main/
 
 ## コーディング規約
