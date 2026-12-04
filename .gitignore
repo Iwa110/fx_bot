@@ -49,3 +49,7 @@ optimizer/news_bt_quick_trades.csv
 .DS_Store
 **/.DS_Store
 .claude/
+
+# spread_logger の計測データと集計結果 (VPSローカル)
+logs/spread_*.csv
+logs/spread_summary.md
