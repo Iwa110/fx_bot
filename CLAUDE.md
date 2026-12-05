@@ -127,6 +127,7 @@ C:\Users\Administrator\fx_bot\
   - CADCHF現行A の2026部分年fold PF0.74(1-7月,n小)=監視のみ。再評価トリガー: 2026年fold完結(年末) or CADCHFデモ実現PF<1.0。その際の確認は2026 foldのn+PFブートストラップCIのみ(OOS非消費)。
 - BB USDJPY / SMA_SQ / stat_arb / carry Grid(NZDJPY/USDJPY): demo・micro限定、スケール禁止(10年BTで頑健エッジ無し or carry-crashテール)。
 - 日米2年金利差xUSDJPY BT(2026-12-05, ブランチ`feature/rate-diff-bt`, `optimizer/rate_diff_bt.py`): IS合格0/26で不採用判定。詳細`optimizer/results/rate_diff/summary.md`。注意: yfinance `JPY=X`日足のCloseは2011年以降、当日00:00 UTCの値(終値はOpen(t+1))。
+- USDJPY五十日仲値アノマリーBT(2026-12-05, ブランチ`feature/gotobi-bt`, `optimizer/gotobi_bt.py`): 指定の実データ(MT5 M5約16か月)で合格0/8=不採用。Dukascopy 11年の参考では5/8形式合格だが、07:00起点は実測スプレッドで崩れ、直近は弱い。詳細`optimizer/results/gotobi/summary.md`。
 
 ### 計測: USDJPY実スプレッド（2026-12-04実装, 発注なし）
 - `vps/spread_logger.py`(平日06:45-07:30/09:45-10:40 JST毎秒) + `vps/spread_summary.py`(土10:30週次)。仲値前ロング判断の前提データ。
