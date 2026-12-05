@@ -126,6 +126,11 @@ C:\Users\Administrator\fx_bot\
   - **H0041相互作用BT(2026-10-10)=反映不可**: 現行v8(regime_short1200+cull0.6)に足すと OOS PF1.46→1.33・req_cap_99 2.33M→2.59M(+11%)・net/yr-20%、ptp_frac0.25/0.45近傍も同様(ptpとcullが重複)。vps/未変更・H0041はclose扱い。詳細`review_queue/H0041_CADCHF_interaction.md`(エンジン`grid_dirbias_improve_bt.run_bt`にptp移植, 回帰`test_dirbias_ptp_port.py`9/9)。
   - CADCHF現行A の2026部分年fold PF0.74(1-7月,n小)=監視のみ。再評価トリガー: 2026年fold完結(年末) or CADCHFデモ実現PF<1.0。その際の確認は2026 foldのn+PFブートストラップCIのみ(OOS非消費)。
 - BB USDJPY / SMA_SQ / stat_arb / carry Grid(NZDJPY/USDJPY): demo・micro限定、スケール禁止(10年BTで頑健エッジ無し or carry-crashテール)。
+- 日米2年金利差xUSDJPY BT(2026-12-05, ブランチ`feature/rate-diff-bt`, `optimizer/rate_diff_bt.py`): IS合格0/26で不採用判定。詳細`optimizer/results/rate_diff/summary.md`。注意: yfinance `JPY=X`日足のCloseは2011年以降、当日00:00 UTCの値(終値はOpen(t+1))。
+
+### 計測: USDJPY実スプレッド（2026-12-04実装, 発注なし）
+- `vps/spread_logger.py`(平日06:45-07:30/09:45-10:40 JST毎秒) + `vps/spread_summary.py`(土10:30週次)。仲値前ロング判断の前提データ。
+- **VPSデプロイ済み(2026-12-04)**: FX_Spread_Logger_0645/_0945/FX_Spread_Summary 登録、oanda_live実接続で取得確認。初回記録は12/7(月)。**要確認: 12/7の`logs/spread_logger.log`とCSV**。12/5(土)の集計はデータ無しでERRORになるが正常。手順 `docs/spread_logger.md`。
 
 ### 墓場（Close確定・再提案しない / 詳細は commit a8fd929）
 - COT(20260020): IS/OOS未検証・axiory n5 PF0.41 net-2.9万 → 2026-10-10 停止完了。`vps/cot_monitor.py` v3に`--close-only`追加、`vps/stop_cot.bat`でVPS上のデーモン停止済み(Task Scheduler登録は元々無し)・MT5で該当ポジション無しを確認済み。再稼働するには明示的な再承認が必要(`cot_monitor.bat`/`restart_cot.bat`に警告ヘッダあり)。

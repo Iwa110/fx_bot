@@ -1,0 +1,15 @@
+{
+  "tmul": 1.0,
+  "tier1_bar_iso": "",
+  "last_eval_bar": "2026-12-04T08:00:00+00:00",
+  "n_filled_max": 3,
+  "current_stage": "A",
+  "stage_start_epoch": 0.0,
+  "peak_equity_stage": 491849.0,
+  "week_pnl_history": [],
+  "current_week": "",
+  "week_running_pnl": 0.0,
+  "live_total_pnl": 0.0,
+  "live_trade_count": 0,
+  "hard_stop_active": false
+}
