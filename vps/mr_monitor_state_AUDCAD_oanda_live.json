@@ -1,11 +1,11 @@
 {
   "tmul": 0.5,
   "tier1_bar_iso": "2026-12-04T04:00:00+00:00",
-  "last_eval_bar": "2026-12-07T08:00:00+00:00",
+  "last_eval_bar": "2026-12-08T08:00:00+00:00",
   "n_filled_max": 3,
   "current_stage": "A",
   "stage_start_epoch": 0.0,
-  "peak_equity_stage": 492633.0,
+  "peak_equity_stage": 493596.0,
   "week_pnl_history": [],
   "current_week": "",
   "week_running_pnl": 0.0,
