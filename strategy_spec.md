@@ -742,6 +742,7 @@ lot = clamp(lot, MIN=0.01, MAX=0.2)
 | Grid AUDNZD | 20260036 | `GRID_AUN` | grid_monitor.py |
 | Grid USDJPY | 20260037 | `GRID_USJ` | grid_monitor.py |
 | Grid CADCHF | 20260038 | `GRID_CDC` | grid_monitor.py |
+| Shock USDJPY | 20260060 | `SHK_UJ` | shock_monitor.py (demo専用) |
 
 ---
 
@@ -1229,3 +1230,22 @@ heartbeat alive side=flat legs=0 z=0.43 sma=0.65510 atr_pct=0.31 held=0bar
 3. **実装済み（2026-10-10）**: `mr_forward_review.py --basket`（AUDCAD+CADCHFの生レッグを連結→同じクラスタ集約→合算PF/maxDD/ローリング12moPFを算出し、`mc95_jpy`は`basket_req_cap_99`で上書き）を追加し、`kill_check()`をそのまま再利用。`daily_gate.py`が個別2回の呼び出しに加えてこれも実行し、発火時は同じ`mr_kill`フラグ型で`BASKET(AUDCAD+CADCHF)`ラベルの検知を追加。回帰テストは `optimizer/test_mr_forward_review_killswitch.py` [6]。
 
 **留保**: 本バスケットMC95はBT（2015-2026）由来。実デモは2026-07開始で両ペア合計n=56クラスタのみのため、相関前提（+0.073〜+0.13）がデモ期間でも保たれているかは要継続監視。また `audcad_stress_test.py` を現状のまま再実行すると**高ボラ・ロットスロットルが効いていない値（MC95=637 lot-pip）が出る**（`_Args`に`vol_throttle_th`が渡っておらず`run_bt_tiered3`既定値1.01=OFFで評価されるため）。本節の数値は`mr_tiered_transfer_bt.make_cfg`（=デプロイ済み`vps/mr_monitor.py`と同一cfg）を直接使う`mr_joint_basket_mc.py`で算出しており、この食い違いの影響は受けていない。
+
+---
+
+## 17. USDJPY 急変追随 (shock_monitor.py v1) — 2026-12-11 デモ専用
+
+| 項目 | 値 |
+|---|---|
+| スクリプト | vps/shock_monitor.py / 起動 vps/restart_shock.ps1 (.bat) |
+| magic / tag | 20260060 / `SHK_UJ` |
+| ブローカー | demo (axiory, exness)。liveは起動拒否 |
+| ロット | 0.1 固定 |
+
+- **シグナル**: 直近60分(M5確定足12本)の値幅 rw / 過去20日(確定H1 480本)の1時間リターン標準偏差 >= 6.0 で、rwの方向へ成行。24時間に1回まで。60分窓に70分超の欠損があれば見送り。スプレッド>6pipsは見送り。
+- **決済**: 建玉から4時間後に成行。保護SL=2.0×|rw|(サーバー側, BTでSLなしと同値)。
+- **BT** (`optimizer/shock_momentum_bt.py`, USDJPY 5m 2015-12〜2026-06, IS=2016-21/OOS=2022-26): k6/4h/コスト2pips で IS n95 PF1.64(上位3件除外1.21) / OOS n98 PF2.11(同1.69)、OOS年別最低PF1.37。コスト4pipsで IS1.44/OOS1.98。k6〜7×保有3〜6hで台地。MC(月次3ヶ月ブロック, コスト3pips): 12ヶ月平均+272pips, P(赤字年)0.20, DD99 353pips(0.1lotで約3.5万円)。
+- **弱点**: 2017-21年はほぼトントン(荒れた年に稼ぐ型)。IS成績は少数の大きな事象への依存がOOSより強い。
+- **却下した近縁案**: 指標発表時刻固定の追随/逆張り(IS↔OOS符号反転)、急変の逆張り(介入後の戻り狙い含む, IS/OOSとも負)、EURJPY/GBPJPY/クロスへの展開(不安定)。詳細 `optimizer/results/shock_momentum/report.md`。
+- **実装パリティ**: 2024-03〜08の履歴を `compute_signal()` に再生し、BTの17シグナル中16件が同じ足で発火(残りは祝日の薄商いでσの標本差により発火時刻がずれた)。
+
