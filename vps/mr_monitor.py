@@ -76,6 +76,7 @@ Z_STOP          = 4.5               # hard-stop |z| (AUDCAD default; overridden 
 VOL_TH          = 0.70              # ATR percentile throttle threshold (overridden per-pair)
 EXIT_MODE       = 'A'              # 'A' whole-basket / 'B' deepest-tier partial-TP
 PARTIAL_Z       = PARTIAL_Z_DEF
+COOL_BARS       = 0                 # H4 bars to block new Tier1 after a z-stop/time-stop exit
 
 LOOP_INTERVAL   = 300               # 5-min poll (4h strategy; exits stay responsive)
 HB_CYCLES       = 12                # heartbeat every ~1h
@@ -83,10 +84,17 @@ HB_CYCLES       = 12                # heartbeat every ~1h
 # Per-pair confirmed configs (BT: optimizer/mr_tiered_transfer_bt.py). exit_mode/z_stop/
 # vol_th are pair-specific; tiers (0.2/0.3/0.5) and SMA/ATR/hold are shared & frozen.
 PAIR_CONFIG = {
+    # 2026-12 proposal: AUDCAD z_stop 4.5->5.0, max_hold 48->72 (IS1.12->1.40 / OOS2.26->2.89)
+    # Live keeps the current exits (z_stop 4.5 / max_hold 48) until MC95 and stage
+    # thresholds are recomputed for the new exits; demo runs the proposal.
     'AUDCAD': {'magic': 20260050, 'tag': 'MR_AC', 'exit_mode': 'A',
-               'z_stop': 4.5, 'vol_th': 0.70, 'partial_z': 1.5},
+               'z_stop': 5.0, 'vol_th': 0.70, 'partial_z': 1.5,
+               'max_hold': 72, 'cool_bars': 0,
+               'live_override': {'z_stop': 4.5, 'max_hold': 48}},
+    # 2026-12 proposal: CADCHF 6-bar cooldown after z-stop/time-stop (OOS1.25->1.47, wfoMin0.98->1.26)
     'CADCHF': {'magic': 20260051, 'tag': 'MR_CC', 'exit_mode': 'B',
-               'z_stop': 4.0, 'vol_th': 0.90, 'partial_z': 1.5},
+               'z_stop': 4.0, 'vol_th': 0.90, 'partial_z': 1.5,
+               'max_hold': 48, 'cool_bars': 6},
 }
 
 # Lot scale. Demo forward-test = 1.0 (=> tier lots 0.2/0.3/0.5, BT-comparable).
@@ -154,7 +162,8 @@ _STATE_DEFAULTS = {
     'tmul':            1.0,    # high-vol throttle factor fixed at Tier1
     'tier1_bar_iso':   '',     # H4 bar (UTC) of Tier1 entry (fallback for time-stop)
     'last_eval_bar':   '',     # last closed H4 bar we evaluated entry/add on
-    'n_filled_max':    0,      # highest tier count reached this cluster (monotonic =
+    'n_filled_max':    0,
+    'cool_from_bar':   '',     # last closed H4 bar (iso) at the latest z-stop/time-stop exit      # highest tier count reached this cluster (monotonic =
                                # BT next_tier counter; survives B partial-close so a
                                # closed Tier3 is never re-added).
     # ── Stage management (live only) ──
@@ -400,9 +409,9 @@ def main_loop():
     cycle = 0
     _is_live = is_live_broker(BROKER_KEY)
     log('start  symbol=%s magic=%d lot_scale=%s tiers=%s/%s exit=%s z_stop=%.1f '
-        'vol_th=%.2f partial_z=%.1f close_only=%s live=%s stage=%s' %
+        'vol_th=%.2f partial_z=%.1f max_hold=%d cool_bars=%d close_only=%s live=%s stage=%s' %
         (SYMBOL, MAGIC, LOT_SCALE, TIER_ZS, TIER_LOTS, EXIT_MODE, Z_STOP,
-         VOL_TH, PARTIAL_Z, CLOSE_ONLY, _is_live,
+         VOL_TH, PARTIAL_Z, MAX_HOLD_BARS, COOL_BARS, CLOSE_ONLY, _is_live,
          state.get('current_stage', 'A') if _is_live else 'N/A'))
     while True:
         cycle += 1
@@ -470,6 +479,8 @@ def main_loop():
                     state['tmul'] = 1.0
                     state['tier1_bar_iso'] = ''
                     state['n_filled_max'] = 0
+                    if reason in ('_ZSTOP', '_TIME'):
+                        state['cool_from_bar'] = ind['bar_iso']
                     if _is_live:
                         _check_stage_signals(state, cluster_pnl=pnl)
                     save_state(state)
@@ -488,7 +499,14 @@ def main_loop():
             # ── ENTRY / ADD (once per newly-closed H4 bar) ──
             new_bar = (state.get('last_eval_bar', '') != ind['bar_iso'])
             if new_bar and not CLOSE_ONLY and not _stage_blocked:
-                if side is None:
+                cooling = False
+                cf = state.get('cool_from_bar', '')
+                if side is None and COOL_BARS > 0 and cf:
+                    gap = (pd.Timestamp(ind['bar_iso']) - pd.Timestamp(cf)).total_seconds()
+                    cooling = gap < (COOL_BARS + 1) * H4_SECONDS
+                if side is None and cooling:
+                    pass
+                elif side is None:
                     # flat -> Tier1 signal?
                     new_side = 'short' if z >= TIER_ZS[0] else ('long' if z <= -TIER_ZS[0] else None)
                     if new_side is not None:
@@ -547,7 +565,7 @@ def _get_current_stage() -> str:
 def main():
     global MAGIC, STRATEGY_TAG, SYMBOL, BROKER_KEY, LOT_SCALE
     global LOG_FILE, _STATE_FILE, CLOSE_ONLY
-    global EXIT_MODE, Z_STOP, VOL_TH, PARTIAL_Z
+    global EXIT_MODE, Z_STOP, VOL_TH, PARTIAL_Z, MAX_HOLD_BARS, COOL_BARS
 
     ap = argparse.ArgumentParser(description='Correlation-cross 4h mean-reversion tier3 monitor v2')
     ap.add_argument('--pair', default='AUDCAD', choices=list(PAIR_CONFIG.keys()))
@@ -564,7 +582,14 @@ def main():
     Z_STOP = cfg.get('z_stop', 4.5)
     VOL_TH = cfg.get('vol_th', 0.70)
     PARTIAL_Z = cfg.get('partial_z', PARTIAL_Z_DEF)
+    MAX_HOLD_BARS = int(cfg.get('max_hold', 48))
+    COOL_BARS = int(cfg.get('cool_bars', 0))
     BROKER_KEY = args.broker
+    if is_live_broker(BROKER_KEY):
+        ov = cfg.get('live_override', {})
+        Z_STOP = ov.get('z_stop', Z_STOP)
+        MAX_HOLD_BARS = int(ov.get('max_hold', MAX_HOLD_BARS))
+        COOL_BARS = int(ov.get('cool_bars', COOL_BARS))
 
     # Demo (BT-comparable lot_scale=1.0) vs live (fixed per-pair, Kelly-excluded, rev.3).
     if is_live_broker(BROKER_KEY):
