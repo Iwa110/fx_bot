@@ -27,6 +27,7 @@ python3 optimizer/daily_gate.py
 | `fs_slippage` | LIVE Grid の FS 実損 > 設定(FLOAT_STOP×LIVE_LOT)×1.3 | 当該バスケットのレッグを history.csv で確認、ギャップ/週明け起因か執行不整合かを判定。plan撤退基準(FS>設定×1.5)への抵触有無 |
 | `unexpected_trade` | LIVE で確定Grid 4本以外の magic/symbol（既知手動取引は除外済） | 取引内容を提示し、手動か bot 誤作動か要確認とユーザーに問う。bot起因なら停止推奨 |
 | `margin` | LIVE ストップアウト `[so ...]` / `account_snapshot.csv` 維持率<150% | 発生時刻・建玉状況を確認し、ロット/入金の具体策を提示 |
+| `heartbeat_stale` | daemonがheartbeat閾値超過で停止中 | CLAUDE.md「VPS全daemon停止中」等の意図的停止記載と対象daemon一覧を照合。一致すれば異常ではないため通知省略可(summaryへ軽い記載のみ)。記載より停止daemonが増えている/一部だけ復帰しているなど差分がある場合のみ異常として要確認 |
 | `mr_kill` | MR_AC 12moPF<1.0 or 実現maxDD>MC95(≒43万円) | `python3 optimizer/mr_forward_review.py` で詳細確認 → 停止&前提再検証を推奨 |
 | `grid_promote` | LIVE Grid ペアが 3ヶ月∧TP≥30∧FS発火∧PF>1.2 を達成 | 当該ペアの S0→S1（lot×1.25, `vps/grid_monitor.py` LIVE_LOT_PER_PAIR）移行を提案 |
 | `grid_live_new_entry` | LIVE_ENTRY_STOPPED 後に Grid magic の open_time を検出（逸脱） | `detail` に件数・ペアを確認。Grid daemon が再起動されたか・LIVE_ENTRY_STOPPED フラグが誤って False になっていないか VPS ログで確認し、原因特定まで当該 daemon を停止提案 |
