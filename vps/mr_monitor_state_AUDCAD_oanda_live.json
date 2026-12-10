@@ -1,15 +1,15 @@
 {
-  "tmul": 0.5,
-  "tier1_bar_iso": "2026-12-04T04:00:00+00:00",
-  "last_eval_bar": "2026-12-09T08:00:00+00:00",
-  "n_filled_max": 3,
+  "tmul": 1.0,
+  "tier1_bar_iso": "",
+  "last_eval_bar": "2026-12-10T08:00:00+00:00",
+  "n_filled_max": 0,
   "current_stage": "A",
   "stage_start_epoch": 0.0,
-  "peak_equity_stage": 494768.0,
+  "peak_equity_stage": 498101.0,
   "week_pnl_history": [],
-  "current_week": "",
+  "current_week": "2026-W50",
   "week_running_pnl": 0.0,
-  "live_total_pnl": 0.0,
-  "live_trade_count": 0,
+  "live_total_pnl": 6368.0,
+  "live_trade_count": 1,
   "hard_stop_active": false
 }
