@@ -1153,6 +1153,8 @@ loop error: ...
 |------|-------|-----|------|-------:|-------:|--------|----------|
 | AUDCAD | 20260050 | MR_AC | A（一括MA回帰） | 4.5 | 0.70 | OOS PF 2.60 / wfoMin 1.81 | Tier1 主軸 |
 | CADCHF | 20260051 | MR_CC | B（Tier3部分利確） | 4.0 | 0.90 | OOS PF 1.26 / IS 1.28 / wfoMin 0.91 | Tier2 分散 |
+| GBPNZD | 20260052 | MR_GN | B（Tier3部分利確, max_hold 96） | 5.5 | 0.90 | IS 1.31 / OOS 1.68 / wfoMin 1.21 | demo(2026-12追加) |
+| NZDCAD | 20260053 | MR_NC | A（一括MA回帰, max_hold 72） | 5.5 | 0.70 | IS 1.83 / OOS 1.34 / wfoMin 0.73 | demo(2026-12追加, 年別基準未達) |
 
 - **AUDNZD（限界 OOS 1.24/wfoMin 1.04）・EURGBP（IS↔OOS 符号反転で棄却）は不採用**。
 - **決済ロジックは回帰速度 T_reg（|Z|>=2.0→Z=0 までの本数）で選定**: CADCHF は最速（中央値19本）で部分利確（B）が最適、AUDCAD は中庸（21本）で一括（A）。

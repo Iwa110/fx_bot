@@ -28,6 +28,8 @@ Confirmed per-pair configs (BT IS=2015-21 / OOS=2022-26 / yearly WFO):
            partial-TP (B) optimal; pairs with AUDCAD inverse-vol => Sharpe 1.09/MaxDD151
            (Pareto improvement over AUDCAD-alone 1.03/222). Tier2 diversifier.
   (AUDNZD marginal / EURGBP rejected: IS<->OOS sign reversal. Not deployed.)
+  GBPNZD : magic 20260052 / MR_GN / exit B / z_stop 5.5 / max_hold 96 / vol_th 0.90  (demo, 2026-12)
+  NZDCAD : magic 20260053 / MR_NC / exit A / z_stop 5.5 / max_hold 72 / vol_th 0.70  (demo, 2026-12)
 
 v3 changes (2026-12-03):
   AUDCAD deployed to OANDA live at lot=0.1 fixed (Kelly DD auto-shrink excluded).
@@ -41,6 +43,8 @@ State: mr_monitor_state_{PAIR}_{broker}.json   Log: mr_log_{PAIR}_{broker}.txt
 Run (per the plan, 4h cadence; loop is light so a 5-min poll is fine):
   python mr_monitor.py --pair AUDCAD --broker axiory
   python mr_monitor.py --pair CADCHF --broker axiory
+  python mr_monitor.py --pair GBPNZD --broker axiory
+  python mr_monitor.py --pair NZDCAD --broker axiory
 """
 
 import sys
@@ -95,6 +99,17 @@ PAIR_CONFIG = {
     'CADCHF': {'magic': 20260051, 'tag': 'MR_CC', 'exit_mode': 'B',
                'z_stop': 4.0, 'vol_th': 0.90, 'partial_z': 1.5,
                'max_hold': 48, 'cool_bars': 6},
+    # 2026-12 expansion (demo only; no LIVE_LOT_PER_PAIR entry => live refused).
+    # BT optimizer/mr_improve_2026_12/mr_expansion_report.md (25 pairs x 4 transferred configs,
+    # params chosen on IS only). GBPNZD: IS1.31/OOS1.68/OOS worst year 1.21 (plateau z5.0-5.5 x h48-96).
+    'GBPNZD': {'magic': 20260052, 'tag': 'MR_GN', 'exit_mode': 'B',
+               'z_stop': 5.5, 'vol_th': 0.90, 'partial_z': 1.5,
+               'max_hold': 96, 'cool_bars': 0},
+    # NZDCAD: IS1.83/OOS1.34 but yearly PF 2018 0.56 / 2026 0.73 (misses the yearly gate;
+    # demo added on the user's call 2026-12-11).
+    'NZDCAD': {'magic': 20260053, 'tag': 'MR_NC', 'exit_mode': 'A',
+               'z_stop': 5.5, 'vol_th': 0.70, 'partial_z': 1.5,
+               'max_hold': 72, 'cool_bars': 0},
 }
 
 # Lot scale. Demo forward-test = 1.0 (=> tier lots 0.2/0.3/0.5, BT-comparable).
