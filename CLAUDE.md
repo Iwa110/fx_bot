@@ -112,11 +112,12 @@ C:\Users\Administrator\fx_bot\
 - **2026-12-03 昇格判定: 全基準クリア** (104日/44本/SL発火/PF=2.15)。推奨 OANDA live 投入 lot=0.2 (E[w]=+5,789円, DD99%=17%, 維持率614%)。**LIVE_LOT_SCALE 0→1 変更は未実施** → 次回セッションで実施。
 - キルスイッチ: 12moPF<1.0 or maxDD>MC95≒43万円/lot。候補改善: deep-run TP `tp_zs≈[0.3,0,-0.3]`(PF1.61→1.75)はforward後に検討。scale-outはAUDCADに有害。
 
-### 現役3: live監視（日次ルーティン）
-- `optimizer/daily_gate.py` が daily_step1 / grid_gate_review / mr_forward_review を実行し flags+summary をJSON出力。flags空なら通知のみで終了(`prompts/daily_analysis.md`)。
-- flags: FSスリッページ>設定×1.3 / LIVE想定外magic・symbol / stop-out・維持率<150%(`optimizer/account_snapshot.csv` 任意) / MR_ACキル / Grid LIVE昇格達成 / スクリプトエラー。
+### 現役3: live監視（日次ルーティン, 2026-12-12 稼働戦略に合わせて改修）
+- `optimizer/daily_gate.py` が平日07:30 JSTに flags+summary をJSON出力。flags空なら通知のみで終了(`prompts/daily_analysis.md`)。
+- 監視対象は `daily_gate.py` の `STRATEGIES`: 実弾 MR_AC(AUDCAD 20260050) / SHK_UJ(USDJPY 20260060, 0.2lot, 実現DD8万円で新規停止) / Grid4本(新規停止中・daemonは決済用に稼働) 、demo MR_CC(20260051) / MR_GN(20260052) / MR_NC(20260053) / GTB_UJ(20260070)。戦略を足す/止めたら `STRATEGIES` と `LIVE_ALLOWED` を更新すること。
+- flags: LIVE想定外magic・symbol / SHK lot不一致 / stop-out・維持率<150% / Grid新規建玉逸脱・FSスリッページ / MR_AC段階管理(従来通り) / MR_AC・MR_CC・BASKETキル / SHK実現DD(80%警告・到達) / heartbeat停止・欠落 / sync停止(26h) / スクリプトエラー。
+- heartbeat は **VPSのsync時刻(19:50 JST)基準** で判定する(2026-12-11以前の版はcloudの現在時刻と比べていたため毎朝全daemonがstale扱いになっていた。12-10/12-11のheartbeat.jsonでは全daemonがsync時点で稼働していた)。
 - 既知手動取引の除外は `daily_gate.py` KNOWN_MANUAL と上記「既知の手動取引」を同期させること。
-- **2026-12-10: VPS全daemon停止中（意図的・正常）**。bb_monitor/trail_monitor/mail_monitor/stat_arb_monitor/grid_monitor(全ペア×全ブローカー)/mr_monitor(AUDCAD/CADCHF)/news_monitor/sma_squeeze/account_snapshot を含め全daemonが停止中であることをユーザーが確認済み。`daily_gate.py`のheartbeat_staleは全daemon同時発火であればこの意図的停止と整合するため異常ではない。**再指摘不要の条件**: 発火したheartbeat_staleがこの時点で停止中だった daemon 群と同じ（新たに未停止だった daemon が追加されていない）場合のみ通知省略可、summaryへの軽い記載のみでよい。一部だけ復帰/一部だけ新規停止など停止パターンが変化した場合は異常として通常通り要確認。再開(daemon再起動)したらこの行を削除すること。
 
 ### 未決事項
 - MR_CC(20260051, CADCHF MR, demo): 2026-10-10 daily_gate監視へ追加(`mr_forward_review.py --pair CADCHF`, キルのみflag)。クラスタn30 PF2.29で単独ゲートは形式上クリア。MC95算出完了(2026-10-10, `mr_tiered_transfer_bt.py --mc`流用): MC95=435 lot-pip≈805,317円(lot_scale=1.0)。

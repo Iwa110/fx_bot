@@ -45,6 +45,7 @@ GATE_LOG_CSV      = BASE_DIR / 'optimizer' / 'grid_gate_log.csv'
 SNAPSHOT_CSV      = BASE_DIR / 'optimizer' / 'account_snapshot.csv'   # account_snapshot.py(1h毎)が追記
 HEARTBEAT_JSON    = BASE_DIR / 'vps' / 'heartbeat.json'   # daily_gate.pyの死活監視用に同期
 MR_AC_STATE_FILE  = BASE_DIR / 'vps' / 'mr_monitor_state_AUDCAD_oanda_live.json'  # MR_AC stage/DD監視用
+SHK_STATE_FILE    = BASE_DIR / 'vps' / 'shock_monitor_state_USDJPY_oanda_live.json'  # SHK_UJ hard_stop監視用
 
 COL_ORDER = [
     'ticket', 'open_time', 'close_time', 'type', 'lots',
@@ -229,7 +230,7 @@ def git_push(added: int) -> bool:
         return False
     print('[git] OK   add optimizer/history.csv')
 
-    for extra in (GATE_LOG_CSV, SNAPSHOT_CSV, HEARTBEAT_JSON, MR_AC_STATE_FILE):
+    for extra in (GATE_LOG_CSV, SNAPSHOT_CSV, HEARTBEAT_JSON, MR_AC_STATE_FILE, SHK_STATE_FILE):
         if extra.exists():
             rel = str(extra.relative_to(BASE_DIR)).replace('\\', '/')
             r = run(['git', '-C', repo, 'add', rel])
