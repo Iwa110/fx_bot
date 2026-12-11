@@ -99,10 +99,21 @@ schtasks /create ^
   /rl HIGHEST ^
   /f
 
+echo [INFO] Registering: FX_Gotobi_Monitor_All
+schtasks /delete /tn "FX_Gotobi_Monitor_All" /f 2>nul
+schtasks /create ^
+  /tn "FX_Gotobi_Monitor_All" ^
+  /tr "\"%PYTHONW%\" \"%WATCHER%\" gotobi" ^
+  /sc ONLOGON ^
+  /ru Administrator ^
+  /it ^
+  /rl HIGHEST ^
+  /f
+
 if %ERRORLEVEL% == 0 (
     echo.
-    echo [OK] FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All / FX_Shock_Monitor_All registered
-    echo      Logs: grid_watcher.log / mr_watcher.log / news_watcher.log / sma_watcher.log / stat_arb_watcher.log / shock_watcher.log
+    echo [OK] FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All / FX_Shock_Monitor_All / FX_Gotobi_Monitor_All registered
+    echo      Logs: grid_watcher.log / mr_watcher.log / news_watcher.log / sma_watcher.log / stat_arb_watcher.log / shock_watcher.log / gotobi_watcher.log
     schtasks /query /tn "FX_Grid_Monitor_All" /fo LIST 2>nul | findstr "Task Name\|Status\|Logon"
 ) else (
     echo [ERROR] Registration failed. Run as Administrator.
