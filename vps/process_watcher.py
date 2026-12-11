@@ -11,7 +11,7 @@
 # HOW TO REGISTER (see register_strategy_watchers.bat):
 #   Task: FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All / FX_Shock_Monitor_All
 #   Trigger: ONLOGON
-#   Program: pythonw.exe process_watcher.py <grid|mr|news|sma|stat_arb|shock>
+#   Program: pythonw.exe process_watcher.py <grid|mr|news|sma|stat_arb|shock|gotobi>
 #
 # NOTE: the instance list is read once at watcher start. After changing it (or after
 # git pull of a monitor), restart the family with restart_watcher.ps1 -Family <name>,
@@ -67,6 +67,11 @@ STRATEGIES = {
         'script': os.path.join(BASE_DIR, 'shock_monitor.py'),
         'instances': ([['--pair', 'USDJPY', '--broker', b] for b in ('axiory', 'exness')] +
                       [['--pair', 'USDJPY', '--broker', 'oanda_live']]),
+    },
+    # USDJPY gotobi / Tokyo fix flow (GTB_UJ, magic 20260070): demo only.
+    'gotobi': {
+        'script': os.path.join(BASE_DIR, 'gotobi_monitor.py'),
+        'instances': [['--pair', 'USDJPY', '--broker', b] for b in ('axiory', 'exness')],
     },
     'news': {
         'script': os.path.join(BASE_DIR, 'news_monitor.py'),

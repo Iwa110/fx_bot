@@ -23,7 +23,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('grid','mr','news','sma','stat_arb','shock')]
+    [ValidateSet('grid','mr','news','sma','stat_arb','shock','gotobi')]
     [string]$Family,
     [switch]$WhatIf
 )
@@ -39,6 +39,7 @@ $map = @{
     'sma'      = @{ task = 'FX_SMA_Squeeze_All';      script = 'sma_squeeze.py' }
     'stat_arb' = @{ task = 'FX_Stat_Arb_Monitor_All'; script = 'stat_arb_monitor.py' }
     'shock'    = @{ task = 'FX_Shock_Monitor_All';    script = 'shock_monitor.py' }
+    'gotobi'   = @{ task = 'FX_Gotobi_Monitor_All';   script = 'gotobi_monitor.py' }
 }
 $task   = $map[$Family].task
 $daemon = $map[$Family].script

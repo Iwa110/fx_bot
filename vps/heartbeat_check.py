@@ -52,6 +52,8 @@ THRESHOLDS = {
     'news_monitor_exness': 10,
     'sma_squeeze_axiory':  10,  # 60秒毎 → 10分以上停止で警告
     'sma_squeeze_exness':  10,
+    'gotobi_monitor_USDJPY_axiory': 10,  # 2秒毎ループ/30秒毎記録 → 10分以上停止で警告 (demo)
+    'gotobi_monitor_USDJPY_exness': 10,
     'account_snapshot':    90,  # 1時間毎(Task Scheduler) → 90分以上停止で警告
 }
 
