@@ -25,7 +25,7 @@ BT (USDJPY 5m 2015-12..2026-06, IS=2016-21 / OOS=2022-26, k=6, hold 4h, cost 2 p
   P(loss year) 0.20, DD99 352 pips. ~18 trades/year.
   Weakness: 2017-2021 roughly flat; it earns in volatile years.
 
-Live (v2, 2026-12): allowed only for pairs in LIVE_LOT_PER_PAIR (USDJPY 0.1 lot).
+Live (v2, 2026-12): allowed only for pairs in LIVE_LOT_PER_PAIR (USDJPY 0.2 lot).
   Live hard stop: when realized P&L of this magic since the live start falls
   LIVE_MAX_DD_JPY below its peak, new entries stop (open positions still exit) until
   a human sets hard_stop_active=false in the state file.
@@ -67,12 +67,12 @@ MAX_SPREAD_PIPS = 6.0               # skip entry if spread wider (BT cost 2-4 pi
 LOT_DEMO        = 0.1               # demo lot (report figures are per 0.1 lot)
 
 # Live: only pairs listed here may run on a live broker (others are refused).
-# 0.1 lot = 10k USDJPY -> 1 pip = 100 JPY. MC (cost 3-6 pips) 12-month DD99 350-395 pips
-# = 35-40k JPY; worst BT trade -176 pips = -17.6k JPY.
+# 0.2 lot = 20k USDJPY -> 1 pip = 200 JPY (user's choice 2026-12-11). MC (cost 3-6 pips)
+# 12-month DD99 71-79k JPY (with live AUDCAD MR 64-71k); worst BT trade -179 pips = -36k JPY.
 LIVE_LOT_PER_PAIR = {
-    'USDJPY': 0.1,
+    'USDJPY': 0.2,
 }
-LIVE_MAX_DD_JPY = 40000.0           # realized peak-to-trough (since live start) -> stop entries
+LIVE_MAX_DD_JPY = 80000.0           # realized peak-to-trough (since live start) -> stop entries
 
 LOOP_INTERVAL   = 15                # seconds (M5 signal; responsive time exit)
 HB_CYCLES       = 240               # heartbeat every ~1h

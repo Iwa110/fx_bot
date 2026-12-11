@@ -39,7 +39,16 @@ Monday open. The BT counts 288 bars (24 trading hours). Two such Monday-open tra
 interventions lost -254 (2022-10-23) and -228 pips (2024-04-29) and blocked a +210 BT trade.
 v2 counts closed M5 bars since the last signal; the replay then matches the BT on 191/193 bars.
 
-## Live sizing (proposal, the user's call)
+## Live sizing (chosen 2026-12-11: 0.2 lot, stop 80,000 JPY)
+| lot | 12-mo mean (cost 3-6) | DD99 alone | DD99 with live AUDCAD MR 0.1 | worst trade |
+|---|---|---|---|---|
+| 0.05 | +11k to +14k | 17k-20k | ~29k | -9k |
+| 0.1 | +22k to +27k | 35k-40k | 36k-39k | -18k |
+| 0.2 | +44k to +54k | 71k-79k | 64k-71k | -36k |
+| 0.3 | +65k to +82k | 105k-118k | 97k-110k | -54k |
+Monthly correlation with live AUDCAD MR: 0.04.
+
+### Earlier proposal
 0.1 lot (10k USD) -> 1 pip = 100 JPY. 12-month DD99 35-40k JPY, worst single trade -17.6k JPY,
 12-month mean about +22k to +27k JPY. Hard stop LIVE_MAX_DD_JPY = 40,000 JPY of realized
 peak-to-trough P&L stops new entries until a human resets it.

@@ -742,7 +742,7 @@ lot = clamp(lot, MIN=0.01, MAX=0.2)
 | Grid AUDNZD | 20260036 | `GRID_AUN` | grid_monitor.py |
 | Grid USDJPY | 20260037 | `GRID_USJ` | grid_monitor.py |
 | Grid CADCHF | 20260038 | `GRID_CDC` | grid_monitor.py |
-| Shock USDJPY | 20260060 | `SHK_UJ` | shock_monitor.py (demo + live 0.1lot) |
+| Shock USDJPY | 20260060 | `SHK_UJ` | shock_monitor.py (demo + live 0.2lot) |
 
 ---
 
@@ -1244,8 +1244,8 @@ heartbeat alive side=flat legs=0 z=0.43 sma=0.65510 atr_pct=0.31 held=0bar
 | スクリプト | vps/shock_monitor.py / 起動 vps/restart_watcher.ps1 -Family shock（監視タスク FX_Shock_Monitor_All 登録後）。未登録時のみ vps/restart_shock.ps1 (.bat) |
 | magic / tag | 20260060 / `SHK_UJ` |
 | ブローカー | demo (axiory, exness) + live (oanda_live) |
-| ロット | demo 0.1 / live 0.1 (`LIVE_LOT_PER_PAIR`, 1pip=100円) |
-| live停止 | 実現損益(live開始以降, このmagic)が最高値から `LIVE_MAX_DD_JPY`=40,000円下落 → 新規停止(保有分は通常決済)。再開は状態ファイルの hard_stop_active を false に |
+| ロット | demo 0.1 / live 0.2 (`LIVE_LOT_PER_PAIR`, 1pip=200円, 2026-12-11 いわささん選択。MC年DD99 7.1〜7.9万円, AUDCAD MR live込み 6.4〜7.1万円, BT最悪1回 -3.6万円) |
+| live停止 | 実現損益(live開始以降, このmagic)が最高値から `LIVE_MAX_DD_JPY`=80,000円下落 → 新規停止(保有分は通常決済)。再開は状態ファイルの hard_stop_active を false に |
 
 - **シグナル**: 直近60分(M5確定足12本)の値幅 rw / 過去20日(確定H1 480本)の1時間リターン標準偏差 >= 6.0 で、rwの方向へ成行。シグナル後288本(M5確定足, 取引時間24h)は見送り(v2。v1は暦の24hで、金曜の急変後に月曜早朝の追加シグナルを通していた)。60分窓に70分超の欠損があれば見送り。スプレッド>6pipsは見送り。
 - **決済**: 建玉から4時間後に成行。保護SL=2.0×|rw|(サーバー側, BTでSLなしと同値)。

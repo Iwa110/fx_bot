@@ -61,7 +61,7 @@ STRATEGIES = {
             [['--pair', 'AUDCAD', '--broker', 'oanda_live']]
         ),
     },
-    # USDJPY shock momentum (SHK_UJ, magic 20260060): demo + oanda_live (0.1 lot,
+    # USDJPY shock momentum (SHK_UJ, magic 20260060): demo + oanda_live (0.2 lot,
     # LIVE_LOT_PER_PAIR / LIVE_MAX_DD_JPY in shock_monitor.py).
     'shock': {
         'script': os.path.join(BASE_DIR, 'shock_monitor.py'),
