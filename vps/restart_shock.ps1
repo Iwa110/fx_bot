@@ -1,4 +1,6 @@
 # restart_shock.ps1 - Kill and restart the USDJPY shock momentum daemons (demo only)
+# NOTE: this also stops the oanda_live instance and does not restart it. With the
+# FX_Shock_Monitor_All watcher registered, use restart_watcher.ps1 -Family shock.
 #
 # Stops every running shock_monitor.py pythonw daemon, then relaunches USDJPY on the
 # demo brokers (axiory + exness) as hidden background processes. Parameters come from

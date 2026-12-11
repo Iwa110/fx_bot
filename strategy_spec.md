@@ -742,7 +742,7 @@ lot = clamp(lot, MIN=0.01, MAX=0.2)
 | Grid AUDNZD | 20260036 | `GRID_AUN` | grid_monitor.py |
 | Grid USDJPY | 20260037 | `GRID_USJ` | grid_monitor.py |
 | Grid CADCHF | 20260038 | `GRID_CDC` | grid_monitor.py |
-| Shock USDJPY | 20260060 | `SHK_UJ` | shock_monitor.py (demo専用) |
+| Shock USDJPY | 20260060 | `SHK_UJ` | shock_monitor.py (demo + live 0.1lot) |
 
 ---
 
@@ -1237,19 +1237,21 @@ heartbeat alive side=flat legs=0 z=0.43 sma=0.65510 atr_pct=0.31 held=0bar
 
 ---
 
-## 17. USDJPY 急変追随 (shock_monitor.py v1) — 2026-12-11 デモ専用
+## 17. USDJPY 急変追随 (shock_monitor.py v2) — 2026-12-11 デモ + 実口座
 
 | 項目 | 値 |
 |---|---|
 | スクリプト | vps/shock_monitor.py / 起動 vps/restart_watcher.ps1 -Family shock（監視タスク FX_Shock_Monitor_All 登録後）。未登録時のみ vps/restart_shock.ps1 (.bat) |
 | magic / tag | 20260060 / `SHK_UJ` |
-| ブローカー | demo (axiory, exness)。liveは起動拒否 |
-| ロット | 0.1 固定 |
+| ブローカー | demo (axiory, exness) + live (oanda_live) |
+| ロット | demo 0.1 / live 0.1 (`LIVE_LOT_PER_PAIR`, 1pip=100円) |
+| live停止 | 実現損益(live開始以降, このmagic)が最高値から `LIVE_MAX_DD_JPY`=40,000円下落 → 新規停止(保有分は通常決済)。再開は状態ファイルの hard_stop_active を false に |
 
-- **シグナル**: 直近60分(M5確定足12本)の値幅 rw / 過去20日(確定H1 480本)の1時間リターン標準偏差 >= 6.0 で、rwの方向へ成行。24時間に1回まで。60分窓に70分超の欠損があれば見送り。スプレッド>6pipsは見送り。
+- **シグナル**: 直近60分(M5確定足12本)の値幅 rw / 過去20日(確定H1 480本)の1時間リターン標準偏差 >= 6.0 で、rwの方向へ成行。シグナル後288本(M5確定足, 取引時間24h)は見送り(v2。v1は暦の24hで、金曜の急変後に月曜早朝の追加シグナルを通していた)。60分窓に70分超の欠損があれば見送り。スプレッド>6pipsは見送り。
 - **決済**: 建玉から4時間後に成行。保護SL=2.0×|rw|(サーバー側, BTでSLなしと同値)。
 - **BT** (`optimizer/shock_momentum_bt.py`, USDJPY 5m 2015-12〜2026-06, IS=2016-21/OOS=2022-26): k6/4h/コスト2pips で IS n95 PF1.64(上位3件除外1.21) / OOS n98 PF2.11(同1.69)、OOS年別最低PF1.37。コスト4pipsで IS1.44/OOS1.98。k6〜7×保有3〜6hで台地。MC(月次3ヶ月ブロック, コスト3pips): 12ヶ月平均+272pips, P(赤字年)0.20, DD99 353pips(0.1lotで約3.5万円)。
 - **弱点**: 2017-21年はほぼトントン(荒れた年に稼ぐ型)。IS成績は少数の大きな事象への依存がOOSより強い。
 - **却下した近縁案**: 指標発表時刻固定の追随/逆張り(IS↔OOS符号反転)、急変の逆張り(介入後の戻り狙い含む, IS/OOSとも負)、EURJPY/GBPJPY/クロスへの展開(不安定)。詳細 `optimizer/results/shock_momentum/report.md`。
-- **実装パリティ**: 2024-03〜08の履歴を `compute_signal()` に再生し、BTの17シグナル中16件が同じ足で発火(残りは祝日の薄商いでσの標本差により発火時刻がずれた)。
+- **実口座前テスト (v2, `optimizer/results/shock_momentum/live_readiness.md`)**: 乱数対照(ランダム時刻で直近60分の方向に追随)に対し IS p=0.0002 / OOS p<0.0002。コスト8pipsでも IS1.10/OOS1.74。エントリー5分遅延で IS1.16/OOS2.05、15分遅延で IS1.05/OOS1.61(初動の数分に依存)。全期間をlive版 `compute_signal()` に再生: v1の暦24hクールダウンでは OOS PF1.52(BT 2.04)に落ち、原因は介入翌週の月曜早朝の2件(-254, -228pips)。v2(本数カウント)で live OOS n98 PF2.02 とBTに一致。Dukascopy 1h近似の未使用期間 2026-06〜12: n10 PF1.76。2015年: n10 PF0.63。
+- **実装パリティ(v1)**: 2024-03〜08の履歴を `compute_signal()` に再生し、BTの17シグナル中16件が同じ足で発火(残りは祝日の薄商いでσの標本差により発火時刻がずれた)。
 
