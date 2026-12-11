@@ -1,7 +1,7 @@
 @echo off
 REM register_strategy_watchers.bat
 REM Register ONLOGON watchdog tasks for grid_monitor / mr_monitor / news_monitor /
-REM sma_squeeze / stat_arb_monitor (none of these had any lasting Task Scheduler
+REM sma_squeeze / stat_arb_monitor / shock_monitor (none of these had any lasting Task Scheduler
 REM registration - grid/mr/news/sma were only ever started by manually running
 REM restart_grid.ps1 / restart_mr.ps1 / restart_news.bat / restart_sma.bat, and
 REM stat_arb_monitor's own standalone ONLOGON task (FX_Stat_Arb_Monitor, added in
@@ -88,10 +88,21 @@ schtasks /create ^
   /rl HIGHEST ^
   /f
 
+echo [INFO] Registering: FX_Shock_Monitor_All
+schtasks /delete /tn "FX_Shock_Monitor_All" /f 2>nul
+schtasks /create ^
+  /tn "FX_Shock_Monitor_All" ^
+  /tr "\"%PYTHONW%\" \"%WATCHER%\" shock" ^
+  /sc ONLOGON ^
+  /ru Administrator ^
+  /it ^
+  /rl HIGHEST ^
+  /f
+
 if %ERRORLEVEL% == 0 (
     echo.
-    echo [OK] FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All registered
-    echo      Logs: grid_watcher.log / mr_watcher.log / news_watcher.log / sma_watcher.log / stat_arb_watcher.log
+    echo [OK] FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All / FX_Shock_Monitor_All registered
+    echo      Logs: grid_watcher.log / mr_watcher.log / news_watcher.log / sma_watcher.log / stat_arb_watcher.log / shock_watcher.log
     schtasks /query /tn "FX_Grid_Monitor_All" /fo LIST 2>nul | findstr "Task Name\|Status\|Logon"
 ) else (
     echo [ERROR] Registration failed. Run as Administrator.

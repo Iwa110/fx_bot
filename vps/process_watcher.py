@@ -1,6 +1,6 @@
 # process_watcher.py - Generic watchdog for the strategy daemons that have no
 # built-in restart-on-crash of their own (grid_monitor / mr_monitor / news_monitor /
-# sma_squeeze / stat_arb_monitor). Pattern copied from trail_watcher.py: runs ONCE at
+# sma_squeeze / stat_arb_monitor / shock_monitor). Pattern copied from trail_watcher.py: runs ONCE at
 # logon via Task Scheduler (ONLOGON), starts each configured instance as an
 # independent subprocess, and relaunches any that exit (crash OR VPS reboot before
 # this watcher itself is killed - the watcher process is what Task Scheduler
@@ -9,9 +9,14 @@
 # the launcher exits).
 #
 # HOW TO REGISTER (see register_strategy_watchers.bat):
-#   Task: FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All
+#   Task: FX_Grid_Monitor_All / FX_MR_Monitor_All / FX_News_Monitor_All / FX_SMA_Squeeze_All / FX_Stat_Arb_Monitor_All / FX_Shock_Monitor_All
 #   Trigger: ONLOGON
-#   Program: pythonw.exe process_watcher.py <grid|mr|news|sma|stat_arb>
+#   Program: pythonw.exe process_watcher.py <grid|mr|news|sma|stat_arb|shock>
+#
+# NOTE: the instance list is read once at watcher start. After changing it (or after
+# git pull of a monitor), restart the family with restart_watcher.ps1 -Family <name>,
+# NOT restart_mr.ps1 / restart_shock.ps1: those kill the children and start their own
+# copies, and the watcher then relaunches the killed ones -> duplicate daemons.
 #
 # NOTE: oanda_live instances still need the OANDA MT5 terminal logged in via its own
 # GUI (OTP) first - see broker_config.py 'oanda_live' comment. This watcher will keep
@@ -51,10 +56,16 @@ STRATEGIES = {
         'script': os.path.join(BASE_DIR, 'mr_monitor.py'),
         'instances': (
             [['--pair', p, '--broker', b]
-             for p in ('AUDCAD', 'CADCHF')
+             for p in ('AUDCAD', 'CADCHF', 'GBPNZD', 'NZDCAD')
              for b in ('axiory', 'exness')] +
             [['--pair', 'AUDCAD', '--broker', 'oanda_live']]
         ),
+    },
+    # USDJPY shock momentum (SHK_UJ, magic 20260060) - demo only, shock_monitor
+    # refuses live brokers itself.
+    'shock': {
+        'script': os.path.join(BASE_DIR, 'shock_monitor.py'),
+        'instances': [['--pair', 'USDJPY', '--broker', b] for b in ('axiory', 'exness')],
     },
     'news': {
         'script': os.path.join(BASE_DIR, 'news_monitor.py'),
