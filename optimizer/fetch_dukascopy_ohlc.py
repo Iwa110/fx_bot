@@ -19,6 +19,7 @@ fetch_dukascopy_ohlc.py - Dukascopy から長期 OHLC を取得 (1h/4h/5m/D1 汎
 """
 
 import argparse
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -119,11 +120,14 @@ def fetch_pair(instrument, interval, start, end, chunk_days, side=d.OFFER_SIDE_B
     cur = start
     while cur < end:
         nxt = min(cur + timedelta(days=chunk_days), end)
-        try:
-            df = d.fetch(instrument, interval, side, cur, nxt)
-        except Exception as e:
-            print(f'    [warn] {cur.date()}~{nxt.date()} fetch失敗: {e}')
-            df = None
+        df = None
+        for attempt in range(1, 4):  # 一時的失敗(並列時の応答不良など)は最大3回まで再試行
+            try:
+                df = d.fetch(instrument, interval, side, cur, nxt)
+                break
+            except Exception as e:
+                print(f'    [warn] {cur.date()}~{nxt.date()} fetch失敗 (try {attempt}/3): {e}')
+                time.sleep(5 * attempt)
         if df is not None and len(df):
             frames.append(df)
             print(f'    {cur.date()}~{nxt.date()}: {len(df)}本')
