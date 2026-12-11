@@ -1178,7 +1178,9 @@ Tier1 |z|>=2.0 -> 0.2 lot ;  Tier2 |z|>=2.5 -> 0.3 ;  Tier3 |z|>=3.0 -> 0.5
 
 ### 起動方法
 ```powershell
-# VPS（git pull 後）。AUDCAD + CADCHF を demo（axiory/exness）で起動
+# VPS（git pull 後）。監視タスク FX_MR_Monitor_All 登録済みならこちら（watcher ごと再起動、重複起動しない）
+powershell -ExecutionPolicy Bypass -File C:\Users\Administrator\fx_bot\vps\restart_watcher.ps1 -Family mr
+# 監視タスク未登録時のみ（watcher稼働中は重複防止のため自動で中止する）
 powershell -ExecutionPolicy Bypass -File C:\Users\Administrator\fx_bot\vps\restart_mr.ps1
 # 単体起動
 python mr_monitor.py --pair CADCHF --broker axiory
@@ -1239,7 +1241,7 @@ heartbeat alive side=flat legs=0 z=0.43 sma=0.65510 atr_pct=0.31 held=0bar
 
 | 項目 | 値 |
 |---|---|
-| スクリプト | vps/shock_monitor.py / 起動 vps/restart_shock.ps1 (.bat) |
+| スクリプト | vps/shock_monitor.py / 起動 vps/restart_watcher.ps1 -Family shock（監視タスク FX_Shock_Monitor_All 登録後）。未登録時のみ vps/restart_shock.ps1 (.bat) |
 | magic / tag | 20260060 / `SHK_UJ` |
 | ブローカー | demo (axiory, exness)。liveは起動拒否 |
 | ロット | 0.1 固定 |

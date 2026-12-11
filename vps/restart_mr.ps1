@@ -38,6 +38,17 @@ $script  = "C:\Users\Administrator\fx_bot\vps\mr_monitor.py"
 if (-not (Test-Path $pythonw)) { Write-Error "pythonw not found: $pythonw"; exit 1 }
 if (-not (Test-Path $script))  { Write-Error "script not found: $script";  exit 1 }
 
+# If the ONLOGON watcher (process_watcher.py mr) is running, it would relaunch the
+# daemons killed below on top of the copies started here -> duplicates. Use
+# restart_watcher.ps1 -Family mr instead.
+$watcher = Get-CimInstance Win32_Process -Filter "name='pythonw.exe' or name='python.exe'" |
+    Where-Object { $_.CommandLine -match 'process_watcher\.py"?\s+mr\s*$' }
+if ($watcher) {
+    Write-Host "process_watcher.py mr is running. Use instead:" -ForegroundColor Yellow
+    Write-Host "  powershell -ExecutionPolicy Bypass -File C:\Users\Administrator\fx_bot\vps\restart_watcher.ps1 -Family mr"
+    exit 1
+}
+
 $pairs = @('AUDCAD','CADCHF','GBPNZD','NZDCAD')
 
 function Get-MrProcs {
