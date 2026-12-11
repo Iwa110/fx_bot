@@ -1,39 +1,44 @@
 """
 daily_gate.py - 日次評価ルーティンの軽量ゲート
 
-daily_step1.py / grid_gate_review.py / mr_forward_review.py を順に実行し、
 「人間(Claude)が分析すべき異常があるか」だけを判定して JSON を標準出力する。
 flags が空なら summary をそのまま通知して終了してよい(prompts/daily_analysis.md)。
 
+対象は「いま稼働中の戦略」(STRATEGIES, 2026-12-11 時点):
+  実弾(oanda_live): MR_AC AUDCAD 20260050 / SHK_UJ USDJPY 20260060 /
+                    Grid 4本(新規エントリー停止中・建玉の決済のみ許容)
+  demo(axiory/exness): MR_CC CADCHF 20260051 / MR_GN GBPNZD 20260052 /
+                       MR_NC NZDCAD 20260053 / GTB_UJ USDJPY 20260070
+戦略を足す/止めたら STRATEGIES と LIVE_ALLOWED を直すこと。
+
+データ: VPS の sync_history.py が毎日 19:50 JST に push する
+  optimizer/history.csv(決済済み取引) / vps/heartbeat.json / optimizer/account_snapshot.csv /
+  vps/mr_monitor_state_AUDCAD_oanda_live.json / vps/shock_monitor_state_USDJPY_oanda_live.json
+平日 07:30 JST の実行時点で見えるのは「前回 sync(前夜 19:50)まで」。集計窓は
+前回 sync 時刻から遡って 24h(月曜は 72h、金曜夜〜日曜分をまとめて見る)。
+
 flags 条件:
-  - script_error        : 3スクリプトのいずれかが非0終了 / JSON解析失敗
-  - fs_slippage         : LIVE Grid の float-stop(_FS) 実損 > 設定(FLOAT_STOP×LIVE_LOT)×1.3
-  - unexpected_trade    : LIVE で想定外の magic/symbol(既知の手動取引は除外)
-  - margin              : LIVE でストップアウト([so ...])発生 / account_snapshot.csv の維持率<閾値
-  - mr_kill             : MR_AC / MR_CC キルスイッチ(12moPF<1.0 or maxDD>MC95)。BASKET(両ペア合算,
-                          strategy_spec.md§16)のバックストップも同じ flag type で検出する。
-  - grid_promote        : LIVE Grid ペアが昇格条件(3ヶ月∧TP≥30∧FS発火∧PF>1.2)を達成
-  - heartbeat_stale     : vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを
-                          vps/heartbeat.json(sync_history.py経由で1日1回同期)から検出。
-                          Discord通知(VPS側, summary_notify.py)と独立した第2の通知経路。
-                          同期は1日1回のため最大で前回sync以降+本チェック実行までのラグがある。
-  - grid_live_new_entry : LIVE_ENTRY_STOPPED 有効化(2026-12-03 23:15 JST)以降に Grid magic で
-                          open_time が存在するトレードを検出。想定外の新規エントリー。
-  - mr_ac_hard_stop     : MR_AC OANDA live の実現PnL累積DDがステージ別ハード停止閾値に到達
-                          (A:10% / B:20% / C:28% of peak_equity_stage)。
-  - mr_ac_dd_warn       : 同閾値の 80% に到達(接近警告)。
-  - mr_ac_pf_low        : n>=30 トレード以降 live PF < 1.0。
-  - mr_ac_demo_ratio    : n>=30 トレード以降 live 平均 < demo 平均x50%。
-  - mr_ac_8w_pnl        : 直近8週損益合計 < 0。
-  - mr_ac_state_missing : state file(mr_monitor_state_AUDCAD_oanda_live.json)未同期。
-                          sync_history.py 後 git pull で解消。DD系フラグはスキップ。
-  - mr_ac_promote_ready : 昇格条件達成(A→B: 4週/n20/PF1.2/demo70%/DD6% /
-                          B→C: 12週/net42k/DD12%/残高52万)。lot変更+daemon再起動で移行可。
+  - script_error        : mr_forward_review / daily_step1 の非0終了・JSON解析失敗、CSV解析失敗
+  - unexpected_trade    : LIVE で LIVE_ALLOWED 以外の magic/symbol(既知の手動取引は除外)
+  - live_lot_mismatch   : SHK_UJ LIVE の lot が shock_monitor.py LIVE_LOT_PER_PAIR と不一致
+  - margin              : LIVE でストップアウト([so ...]) / account_snapshot.csv の維持率<閾値
+  - fs_slippage         : LIVE Grid の float-stop(_FS) 実損 > 設定×1.3(停止中Gridの残建玉向け)
+  - grid_live_new_entry : LIVE_ENTRY_STOPPED(2026-12-03 23:15 JST)以降に Grid magic の建玉
+  - mr_kill             : MR_AC / MR_CC キルスイッチ(12moPF<1.0 or maxDD>MC95)+ BASKET
+  - mr_ac_hard_stop / mr_ac_dd_warn / mr_ac_pf_low / mr_ac_demo_ratio / mr_ac_8w_pnl /
+    mr_ac_state_missing / mr_ac_promote_ready : MR_AC OANDA live の段階管理(従来通り)
+  - shk_hard_stop       : SHK_UJ LIVE の実現DD(live開始以降の累積PnLのピークからの下落)が
+                          LIVE_MAX_DD_JPY(80,000円)に到達、または state の hard_stop_active=true
+  - shk_dd_warn         : 同 80% に到達(接近警告)
+  - heartbeat_stale     : 稼働中戦略の daemon が sync 時点で閾値を超えて heartbeat 未更新
+                          (比較基準は sync 時刻。旧版は cloud の現在時刻と比べており毎日全件誤検知)
+  - heartbeat_missing   : 稼働中戦略の heartbeat キー自体が heartbeat.json に無い
+  - sync_stale          : 最新 heartbeat が 26h より古い(VPS の sync_history.py が止まっている)
 
 Usage:
-    python optimizer/daily_gate.py               # JSON (flags + summary)
-    python optimizer/daily_gate.py --days 3      # LIVE逸脱の検査窓(日, JST)
-    python optimizer/daily_gate.py --verbose     # 各スクリプトの生出力も同梱
+    python3.13 optimizer/daily_gate.py               # JSON (flags + summary)
+    python3.13 optimizer/daily_gate.py --days 3      # 集計窓を 3日に固定(既定: 自動 1日/月曜3日)
+    python3.13 optimizer/daily_gate.py --verbose     # 各スクリプトの生出力も同梱
 """
 
 import argparse
@@ -53,16 +58,42 @@ HISTORY_CSV = OPT_DIR / 'history.csv'
 SNAPSHOT_CSV = OPT_DIR / 'account_snapshot.csv'   # vps/account_snapshot.py が1時間毎に追記
 GRID_MONITOR = REPO / 'vps' / 'grid_monitor.py'
 VPS_DIR = REPO / 'vps'
-HEARTBEAT_JSON = VPS_DIR / 'heartbeat.json'   # sync_history.py が1日1回同期
+HEARTBEAT_JSON = VPS_DIR / 'heartbeat.json'   # sync_history.py が1日1回同期(時刻は VPS の JST)
 
 LIVE_BROKER = 'oanda_live'
+DEMO_BROKER = 'axiory'          # 主デモ(円口座)。exness はセント/USD 口座のため円合算しない
 FS_SLIP_MULT = 1.3
 MARGIN_LEVEL_MIN = 150.0        # grid_monitor LIVE_MARGIN_LEVEL_MIN と同値
-PROMO = {'days': 90, 'tp': 30, 'fs': 1, 'pf': 1.2}   # grid_forward_test_plan.md
-MR_PAIRS = {'AUDCAD': 'MR', 'CADCHF': 'MR_CC'}      # mr_forward_review --pair / summary表示名
+MR_PAIRS = {'AUDCAD': 'MR_AC', 'CADCHF': 'MR_CC'}  # mr_forward_review --pair (キル判定のみ)
+SYNC_STALE_HOURS = 26           # sync は毎日 19:50 JST。これより古ければ VPS 側の同期停止
+CLUSTER_MIN = '10min'           # 同一口座で 10分以内に決済されたレッグ群 = 1トレード
 
-# 確定Grid 4本(LIVE で想定する magic/symbol)
+# 確定Grid 4本(LIVE。2026-12-03 から新規エントリー停止、残建玉の決済のみ)
 LIVE_GRID = {20260034: 'AUDCAD', 20260038: 'CADCHF', 20260036: 'AUDNZD', 20260035: 'EURGBP'}
+
+# いま稼働中の戦略。hb = heartbeat.json のキー、hb_min = 許容停止(分, sync時点)
+STRATEGIES = {
+    'MR_AC':  {'magic': 20260050, 'symbol': 'AUDCAD', 'live': True, 'hb_min': 15,
+               'hb': ['mr_monitor_AUDCAD_oanda_live', 'mr_monitor_AUDCAD_axiory',
+                      'mr_monitor_AUDCAD_exness']},
+    'SHK_UJ': {'magic': 20260060, 'symbol': 'USDJPY', 'live': True, 'hb_min': 10,
+               'hb': ['shock_monitor_USDJPY_oanda_live', 'shock_monitor_USDJPY_axiory',
+                      'shock_monitor_USDJPY_exness']},
+    'MR_CC':  {'magic': 20260051, 'symbol': 'CADCHF', 'live': False, 'hb_min': 15,
+               'hb': ['mr_monitor_CADCHF_axiory', 'mr_monitor_CADCHF_exness']},
+    'MR_GN':  {'magic': 20260052, 'symbol': 'GBPNZD', 'live': False, 'hb_min': 15,
+               'hb': ['mr_monitor_GBPNZD_axiory', 'mr_monitor_GBPNZD_exness']},
+    'MR_NC':  {'magic': 20260053, 'symbol': 'NZDCAD', 'live': False, 'hb_min': 15,
+               'hb': ['mr_monitor_NZDCAD_axiory', 'mr_monitor_NZDCAD_exness']},
+    'GTB_UJ': {'magic': 20260070, 'symbol': 'USDJPY', 'live': False, 'hb_min': 10,
+               'hb': ['gotobi_monitor_USDJPY_axiory', 'gotobi_monitor_USDJPY_exness']},
+    # Grid LIVE は新規停止中だが daemon は決済用に稼働を続ける(落ちると残建玉を管理できない)
+    'GRID_LIVE': {'magics': list(LIVE_GRID), 'live': True, 'demo': False, 'hb_min': 10,
+                  'hb': ['grid_monitor_' + s + '_oanda_live' for s in LIVE_GRID.values()]},
+}
+
+# LIVE で建玉・決済してよい (magic, symbol)。Grid は open_time が停止前なら決済のみ許容。
+LIVE_ALLOWED = {(20260050, 'AUDCAD'), (20260060, 'USDJPY')}
 
 # MR_AC OANDA live 監視
 MR_AC_MAGIC  = 20260050
@@ -72,6 +103,13 @@ MR_AC_STATE_FILE = VPS_DIR / ('mr_monitor_state_' + MR_AC_SYMBOL + '_' + LIVE_BR
 # LIVE_ENTRY_STOPPED を有効化した時刻(UTC)。これ以降の Grid LIVE open_time は逸脱。
 _LIVE_ENTRY_STOP_UTC = datetime(2026, 12, 3, 14, 15, 0, tzinfo=timezone.utc)
 _MR_AC_DD_WARN_RATIO = 0.8  # ハード停止閾値の何割で接近警告を出すか
+
+# SHK_UJ OANDA live 監視(vps/shock_monitor.py の定数を AST で読む)
+SHK_MAGIC = 20260060
+SHK_SYMBOL = 'USDJPY'
+SHOCK_MONITOR = REPO / 'vps' / 'shock_monitor.py'
+SHK_STATE_FILE = VPS_DIR / ('shock_monitor_state_' + SHK_SYMBOL + '_' + LIVE_BROKER + '.json')
+_SHK_DD_WARN_RATIO = 0.8
 
 # 自動売買と無関係と確認済みの手動取引(CLAUDE.md「既知の手動取引」) (open or close time, magic, symbol)
 KNOWN_MANUAL = {
@@ -126,6 +164,24 @@ def load_grid_constants() -> tuple[dict, dict]:
     return found['FLOAT_STOP_PER_PAIR'], found['LIVE_LOT_PER_PAIR']
 
 
+def load_shock_constants() -> tuple[float, float]:
+    """shock_monitor.py から (USDJPY live lot, LIVE_MAX_DD_JPY) を静的に読む。
+    読めなければ (0.2, 80000.0)(2026-12-11 ユーザー指定値)。"""
+    lot, max_dd = 0.2, 80000.0
+    try:
+        tree = ast.parse(SHOCK_MONITOR.read_text(encoding='utf-8'))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                name = getattr(node.targets[0], 'id', None)
+                if name == 'LIVE_LOT_PER_PAIR':
+                    lot = float(ast.literal_eval(node.value).get(SHK_SYMBOL, lot))
+                elif name == 'LIVE_MAX_DD_JPY':
+                    max_dd = float(ast.literal_eval(node.value))
+    except Exception:
+        pass
+    return lot, max_dd
+
+
 def run_script(args: list) -> tuple[int, str, str]:
     try:
         r = subprocess.run([sys.executable] + args, cwd=REPO, capture_output=True,
@@ -154,19 +210,55 @@ def load_history() -> pd.DataFrame:
     return df
 
 
-def check_live(df: pd.DataFrame, since, flags: list):
-    live = df[df['live']]
-    recent = live[live['date_jst'] >= since]
+def load_heartbeat() -> dict:
+    if not HEARTBEAT_JSON.exists():
+        return {}
+    with open(HEARTBEAT_JSON, encoding='utf-8') as f:
+        return json.load(f)
 
-    # 想定外 magic/symbol
+
+def sync_ref_time(hb: dict) -> datetime | None:
+    """heartbeat.json の最新時刻 = VPS が sync した時刻(JST, aware)。無ければ None。"""
+    ts = []
+    for v in hb.values():
+        try:
+            ts.append(datetime.strptime(v, '%Y-%m-%d %H:%M:%S'))
+        except Exception:
+            continue
+    return max(ts).replace(tzinfo=JST) if ts else None
+
+
+def window_start(ref: datetime, days: int | None) -> datetime:
+    """集計窓の開始(JST aware)。既定は sync 時刻から 24h、sync が日曜なら 72h(金曜夜から)。"""
+    if days is None:
+        days = 3 if ref.weekday() == 6 else 1
+    return ref - timedelta(days=days)
+
+
+def in_window(df: pd.DataFrame, start_jst: datetime) -> pd.DataFrame:
+    """close_time(UTC naive) >= start_jst の行。"""
+    start_utc = start_jst.astimezone(timezone.utc).replace(tzinfo=None)
+    return df[df['close_time'] >= start_utc]
+
+
+def check_live(df: pd.DataFrame, start_jst: datetime, flags: list):
+    live = df[df['live']]
+    recent = in_window(live, start_jst)
+    shk_lot, _ = load_shock_constants()
+
     for _, r in recent.iterrows():
         key = (r['close_time'].strftime('%Y-%m-%d %H:%M:%S'), int(r['magic']), r['symbol'])
         if is_known_manual(r):
             continue
-        if LIVE_GRID.get(int(r['magic'])) != r['symbol']:
+        allowed = (key[1], key[2]) in LIVE_ALLOWED or LIVE_GRID.get(key[1]) == key[2]
+        if not allowed:
             flags.append({'type': 'unexpected_trade',
                           'detail': f"{key[0]} magic={key[1]} {key[2]} {r['type']} "
                                     f"{r['lots']}lot {r['profit']:+,.0f}円 [{r['comment']}]"})
+        elif key[1] == SHK_MAGIC and abs(float(r['lots']) - shk_lot) > 1e-9:
+            flags.append({'type': 'live_lot_mismatch',
+                          'detail': f"SHK_UJ {key[0]} {r['lots']}lot (設定{shk_lot}lot) "
+                                    f"{r['profit']:+,.0f}円"})
 
     # ストップアウト(維持率割れ)
     for _, r in recent[recent['comment'].str.contains(r'\[so ', regex=True)].iterrows():
@@ -176,10 +268,10 @@ def check_live(df: pd.DataFrame, since, flags: list):
         flags.append({'type': 'margin',
                       'detail': f"stop-out {key[0]} {key[2]} {r['profit']:+,.0f}円 [{r['comment']}]"})
 
-    # FS スリッページ: 同一(symbol, side, close分)の _FS 決済を1バスケットとして合算
-    fs_stop, live_lot = load_grid_constants()
+    # FS スリッページ(停止中 Grid の残建玉向け): 同一(symbol, side, close分)を1バスケットとして合算
     fs = recent[recent['comment'].str.endswith('_FS')].copy()
     if not fs.empty:
+        fs_stop, live_lot = load_grid_constants()
         fs['ckey'] = fs['close_time'].dt.floor('min')
         for (sym, side, t), g in fs.groupby(['symbol', 'type', 'ckey']):
             setting = abs(fs_stop.get(sym, 0.0) * live_lot.get(sym, 0.0))
@@ -190,17 +282,17 @@ def check_live(df: pd.DataFrame, since, flags: list):
                                         f"設定{setting:,.0f}×{FS_SLIP_MULT}"})
 
 
-def check_margin_snapshot(since, flags: list) -> str:
-    """account_snapshot.csv から LIVE 維持率を検査(検査窓内の最小値)。無ければ 'na'。
+def check_margin_snapshot(start_jst: datetime, flags: list) -> str:
+    """account_snapshot.csv から LIVE 維持率を検査(窓内の最小値)。無ければ 'na'。
     margin_level 空欄 = ノーポジ(margin=0)なので対象外。"""
     if not SNAPSHOT_CSV.exists():
         return 'na'
     try:
         s = pd.read_csv(SNAPSHOT_CSV)
         s = s[s['broker'] == LIVE_BROKER].dropna(subset=['margin_level'])
-        s = s[pd.to_datetime(s['date_jst']).dt.date >= since]
+        s = s[pd.to_datetime(s['date_jst']) >= start_jst.replace(tzinfo=None)]
         if s.empty:
-            return 'na'
+            return 'na(ノーポジ)'
         r = s.loc[s['margin_level'].astype(float).idxmin()]
         lv = float(r['margin_level'])
         if lv < MARGIN_LEVEL_MIN:
@@ -212,36 +304,108 @@ def check_margin_snapshot(since, flags: list) -> str:
         return 'err'
 
 
-def check_heartbeat_staleness(flags: list) -> str:
-    """vps/heartbeat.json(sync_history.py経由で1日1回同期)から、
-    vps/heartbeat_check.py の THRESHOLDS を超えて停止中のdaemonを検出する。
-    VPS側のDiscord通知(summary_notify.py)と独立した第2の通知経路。
-    同期ファイルが無い/古いだけでは異常ではない(sync自体が1日1回のため)。"""
-    if not HEARTBEAT_JSON.exists():
-        return 'na'
-    try:
-        sys.path.insert(0, str(VPS_DIR))
-        import heartbeat_check as hb  # MT5非依存・純stdlib、Mac/cloud側でもimport可能
+def check_heartbeats(hb: dict, ref: datetime | None, now_jst: datetime, flags: list) -> dict:
+    """稼働中戦略(STRATEGIES)の daemon 死活を sync 時刻基準で検査する。
+    heartbeat.json の時刻は VPS ローカル(JST)。sync は1日1回なので「sync した瞬間に
+    各 daemon が何分前まで動いていたか」で判定する(cloud の現在時刻と比べない)。
+    戻り値: {'status': 'ok'/'stale2'/..., 'alive': n, 'watched': n, 'sync_jst': str, 'sync_age_h': float}"""
+    keys = [(name, k, cfg['hb_min'], cfg['live'] and k.endswith('_' + LIVE_BROKER))
+            for name, cfg in STRATEGIES.items() for k in cfg['hb']]
+    out = {'watched': len(keys), 'alive': 0}
+    if ref is None:
+        flags.append({'type': 'sync_stale', 'detail': 'heartbeat.json が無い/空(VPS の sync_history.py 未同期)'})
+        out['status'] = 'na'
+        return out
+    age_h = (now_jst - ref).total_seconds() / 3600
+    out['sync_jst'] = ref.strftime('%Y-%m-%d %H:%M')
+    out['sync_age_h'] = round(age_h, 1)
+    if age_h > SYNC_STALE_HOURS:
+        flags.append({'type': 'sync_stale',
+                      'detail': (f'最終 sync {ref:%m-%d %H:%M} JST から {age_h:.0f}時間。'
+                                 'VPS の FX_Sync_History(19:50) が動いていない可能性。'
+                                 '取引・死活の判定はその時点のデータ')})
+    bad = 0
+    for name, key, th, is_live in keys:
+        tag = '[実弾] ' if is_live else ''
+        last_str = hb.get(key)
+        if not last_str:
+            bad += 1
+            flags.append({'type': 'heartbeat_missing',
+                          'detail': f'{tag}{name} {key}: heartbeat.json に記録なし(未起動?)'})
+            continue
+        try:
+            last = datetime.strptime(last_str, '%Y-%m-%d %H:%M:%S').replace(tzinfo=JST)
+        except Exception:
+            bad += 1
+            flags.append({'type': 'script_error', 'detail': f'heartbeat.json {key}: {last_str!r}'})
+            continue
+        elapsed = (ref - last).total_seconds() / 60
+        if elapsed > th:
+            bad += 1
+            flags.append({'type': 'heartbeat_stale',
+                          'detail': (f'{tag}{name} {key}: sync時点で{elapsed:.0f}分停止'
+                                     f'(閾値{th}分, 最終{last:%m-%d %H:%M} JST)')})
+        else:
+            out['alive'] += 1
+    out['status'] = f'ng{bad}' if bad else 'ok'
+    return out
 
-        with open(HEARTBEAT_JSON, encoding='utf-8') as f:
-            hb_data = json.load(f)
 
-        now = datetime.now()
-        stale = []
-        for script, threshold_min in hb.THRESHOLDS.items():
-            last_str = hb_data.get(script)
-            if not last_str:
-                continue   # 未記録(導入前/初回起動前)はここでは二重に騒がない
-            last = datetime.strptime(last_str, '%Y-%m-%d %H:%M:%S')
-            elapsed = (now - last).total_seconds() / 60
-            if elapsed > threshold_min:
-                stale.append(script)
-                flags.append({'type': 'heartbeat_stale',
-                              'detail': f'{script}: {elapsed:.0f}分停止中(閾値{threshold_min}分, sync時点)'})
-        return f'stale{len(stale)}' if stale else 'ok'
-    except Exception as e:
-        flags.append({'type': 'script_error', 'detail': f'heartbeat.json: {e!r}'})
-        return 'err'
+def cluster_trades(g: pd.DataFrame) -> pd.DataFrame:
+    """同一口座・同一magic・近接決済のレッグ群を1トレードに集約(MR の分割エントリー対策)。"""
+    if g.empty:
+        return g.assign(ckey=pd.Series(dtype='object'))
+    g = g.copy()
+    g['ckey'] = (g['broker'].astype(str) + '|' + g['magic'].astype(str) + '|' +
+                 g['close_time'].dt.floor(CLUSTER_MIN).astype(str))
+    return (g.groupby('ckey', as_index=False)
+             .agg(close_time=('close_time', 'max'), profit=('profit', 'sum'),
+                  broker=('broker', 'first'))
+             .sort_values('close_time'))
+
+
+def realized_dd(profits: pd.Series) -> float:
+    """累積実現PnL(0始まり)のピークからの最大下落(円, >=0)。"""
+    if profits.empty:
+        return 0.0
+    cum = profits.cumsum()
+    peak = cum.cummax().clip(lower=0.0)
+    return float((peak - cum).max())
+
+
+def _pf_txt(s: pd.Series):
+    if s.empty:
+        return None
+    pf = pf_of(s)
+    return 'inf' if pf == float('inf') else round(float(pf), 2)
+
+
+def strategy_stats(df: pd.DataFrame, start_jst: datetime, ref: datetime) -> dict:
+    """稼働中戦略ごとの成績。live=oanda_live、demo=axiory(主デモ, 円)。"""
+    start7 = ref - timedelta(days=7)
+    out = {}
+    for name, cfg in STRATEGIES.items():
+        magics = cfg.get('magics') or [cfg['magic']]
+        g = df[df['magic'].isin(magics)]
+        if 'symbol' in cfg:
+            g = g[g['symbol'].str.startswith(cfg['symbol'])]
+        st = {}
+        for acct, sub in (('live', g[g['live']]), ('demo', g[g['broker'] == DEMO_BROKER])):
+            if (acct == 'live' and not cfg['live']) or (acct == 'demo' and not cfg.get('demo', True)):
+                continue
+            c = cluster_trades(sub)
+            w = in_window(c, start_jst)
+            w7 = in_window(c, start7)
+            st[acct] = {
+                'n_win': int(len(w)), 'pnl_win': round(float(w['profit'].sum())),
+                'n_7d': int(len(w7)), 'pnl_7d': round(float(w7['profit'].sum())),
+                'n_all': int(len(c)), 'pnl_all': round(float(c['profit'].sum())),
+                'pf_all': _pf_txt(c['profit']),
+                'dd_all': round(realized_dd(c['profit'])),
+                'last_close': (str(c['close_time'].max()) if len(c) else None),
+            }
+        out[name] = st
+    return out
 
 
 def check_grid_live_new_entries(df: pd.DataFrame, flags: list):
@@ -410,54 +574,104 @@ def _get_live_balance() -> float | None:
         return None
 
 
-def check_grid_promotion(df: pd.DataFrame, today, flags: list) -> list:
-    """LIVE 確定Grid ペア別の昇格進捗。達成ペアは flag。進捗文字列を返す。"""
-    prog = []
-    live = df[df['live']]
-    for magic, sym in LIVE_GRID.items():
-        g = live[(live['magic'] == magic) & (live['symbol'] == sym)]
-        if g.empty:
-            continue
-        days = (today - g['date_jst'].min()).days
-        n_tp = int((g['profit'] > 0).sum())
-        fsr = g[g['comment'].str.endswith('_FS')]
-        n_fs = int(fsr['close_time'].dt.floor('min').nunique())   # バスケット単位
-        pf = pf_of(g['profit'])
-        ok = (days >= PROMO['days'] and n_tp >= PROMO['tp'] and n_fs >= PROMO['fs']
-              and pf > PROMO['pf'])
-        prog.append(f"{sym} {days}d/TP{n_tp}/FS{n_fs}/PF{pf:.2f}")
-        if ok:
-            flags.append({'type': 'grid_promote',
-                          'detail': f"{sym} LIVE昇格条件達成 {days}d TP{n_tp} FS{n_fs} PF{pf:.2f}"})
-    return prog
+def check_shk_live(df: pd.DataFrame, flags: list) -> dict:
+    """SHK_UJ OANDA live の実現DDを LIVE_MAX_DD_JPY と比較する。
+    history.csv の oanda_live magic=20260060 決済を時系列に累積(live 開始以降=全件)。
+    state file(sync されていれば)の hard_stop_active も見る。"""
+    lot, max_dd = load_shock_constants()
+    g = df[df['live'] & (df['magic'] == SHK_MAGIC)].sort_values('close_time')
+    cum = float(g['profit'].sum())
+    dd = realized_dd(g['profit'])
+    cur = 0.0
+    if len(g):
+        c = g['profit'].cumsum()
+        cur = float(max(c.cummax().max(), 0.0) - c.iloc[-1])
+    state_hs = None
+    if SHK_STATE_FILE.exists():
+        try:
+            with open(SHK_STATE_FILE, encoding='utf-8') as f:
+                state_hs = bool(json.load(f).get('hard_stop_active', False))
+        except Exception:
+            state_hs = None
+    if state_hs:
+        flags.append({'type': 'shk_hard_stop',
+                      'detail': (f'SHK_UJ state hard_stop_active=true(新規停止中)。'
+                                 f'実現累計{cum:+,.0f}円 現DD{cur:,.0f}円/{max_dd:,.0f}円')})
+    elif cur >= max_dd:
+        flags.append({'type': 'shk_hard_stop',
+                      'detail': f'SHK_UJ 実現DD {cur:,.0f}円 >= {max_dd:,.0f}円(daemon は新規停止のはず)'})
+    elif cur >= max_dd * _SHK_DD_WARN_RATIO:
+        flags.append({'type': 'shk_dd_warn',
+                      'detail': (f'SHK_UJ 実現DD {cur:,.0f}円 >= {max_dd:,.0f}円x'
+                                 f'{_SHK_DD_WARN_RATIO:.0%}')})
+    return {'n': int(len(g)), 'pnl': round(cum), 'dd_now': round(cur), 'dd_max': round(dd),
+            'stop_jpy': max_dd, 'lot': lot,
+            'state_hard_stop': ('na(state未同期)' if state_hs is None else state_hs)}
+
+
+def _yen(x: float) -> str:
+    return f'{x / 1e4:+.1f}万' if abs(x) >= 1e4 else f'{x:+,.0f}'
+
+
+def build_summary(today, stats: dict, mr_ac: dict, shk: dict, hb: dict, flags: list,
+                  window_h: int) -> str:
+    live_win = sum(s['live']['pnl_win'] for s in stats.values() if 'live' in s)
+    n_live_win = sum(s['live']['n_win'] for s in stats.values() if 'live' in s)
+    parts = [f'FX {today:%m-%d} 実{window_h}h{_yen(live_win)}円({n_live_win})']
+    parts.append(f"MR_AC:{mr_ac.get('stage', '?')}段 n{mr_ac.get('n', 0)} "
+                 f"累{_yen(mr_ac.get('net', 0))} DD{mr_ac.get('dd_pct', 0):.1f}%")
+    parts.append(f"SHK:n{shk['n']} 累{_yen(shk['pnl'])} DD{shk['dd_now'] / 1e4:.1f}/"
+                 f"{shk['stop_jpy'] / 1e4:.0f}万")
+    demo = []
+    for name, short in (('MR_CC', 'CC'), ('MR_GN', 'GN'), ('MR_NC', 'NC'), ('GTB_UJ', 'GTB')):
+        d = stats.get(name, {}).get('demo')
+        if d:
+            demo.append(f"{short}{_yen(d['pnl_7d'])}({d['n_7d']})")
+    parts.append('demo7d ' + ' '.join(demo))
+    parts.append(f"HB {hb.get('alive', 0)}/{hb.get('watched', 0)}")
+    tail = (f"要確認{len(flags)}件:" + ','.join(sorted({f['type'] for f in flags}))
+            if flags else '異常なし・監視継続')
+    parts.append(tail)
+    return ' | '.join(parts)
+
+
+def mr_ac_brief(df: pd.DataFrame) -> dict:
+    """summary 用の MR_AC live 要約(stage / n / 累計 / 実現DD% of peak_equity_stage)。"""
+    stage, state, found = load_mr_state_stage()
+    c = cluster_trades(df[df['live'] & (df['magic'] == MR_AC_MAGIC)])
+    dd = realized_dd(c['profit'])
+    peq = float(state.get('peak_equity_stage', 0) or 0) if found else 0.0
+    return {'stage': stage, 'n': int(len(c)), 'net': float(c['profit'].sum()),
+            'dd_pct': (dd / peq * 100) if peq > 0 else 0.0}
 
 
 def main():
     ap = argparse.ArgumentParser(description='日次評価ゲート(JSON出力)')
-    ap.add_argument('--days', type=int, default=2,
-                    help='LIVE逸脱(想定外取引/FS/stop-out)の検査窓 日数(JST, 当日含む)')
+    ap.add_argument('--days', type=int, default=None,
+                    help='集計窓(日)。既定: sync 時刻から1日、sync が日曜なら3日')
     ap.add_argument('--verbose', action='store_true', help='各スクリプトの生出力を同梱')
     args = ap.parse_args()
 
     flags, raw = [], {}
-    today = datetime.now(JST).date()
-    since = today - timedelta(days=args.days - 1)
+    now_jst = datetime.now(JST)
+    today = now_jst.date()
 
-    # ── 1) 3スクリプトを順に実行 ──
+    hb_data = {}
+    try:
+        hb_data = load_heartbeat()
+    except Exception as e:
+        flags.append({'type': 'script_error', 'detail': f'heartbeat.json: {e!r}'})
+    ref = sync_ref_time(hb_data)
+    hb = check_heartbeats(hb_data, ref, now_jst, flags)
+    ref = ref or now_jst
+    start = window_start(ref, args.days)
+    window_h = int(round((ref - start).total_seconds() / 3600))
+
+    # ── 1) 補助スクリプト ──
     rc, out, err = run_script(['optimizer/daily_step1.py'])
     raw['daily_step1'] = out
     if rc != 0:
         flags.append({'type': 'script_error', 'detail': f'daily_step1 rc={rc}: {err.strip()[-300:]}'})
-
-    grid = None
-    rc, out, err = run_script(['optimizer/grid_gate_review.py', '--json'])
-    raw['grid_gate_review'] = out
-    try:
-        if rc != 0:
-            raise RuntimeError(f'rc={rc}: {err.strip()[-300:]}')
-        grid = json.loads(out)
-    except Exception as e:
-        flags.append({'type': 'script_error', 'detail': f'grid_gate_review {e}'})
 
     mrs = {}
     for pair in MR_PAIRS:
@@ -471,8 +685,7 @@ def main():
             mrs[pair] = None
             flags.append({'type': 'script_error', 'detail': f'mr_forward_review {pair} {e}'})
 
-    # バスケット・キルスイッチ(strategy_spec.md§16): 個別キルスイッチ(上記)が未発火でも
-    # AUDCAD+CADCHF合算の複合ドローダウン/相関構造の変化を捕捉するバックストップ層。
+    # バスケット・キルスイッチ(strategy_spec.md§16): AUDCAD+CADCHF 合算のバックストップ
     mr_basket = None
     rc, out, err = run_script(['optimizer/mr_forward_review.py', '--json', '--basket'])
     raw['mr_forward_review_BASKET'] = out
@@ -483,36 +696,29 @@ def main():
     except Exception as e:
         flags.append({'type': 'script_error', 'detail': f'mr_forward_review BASKET {e}'})
 
-    # ── 2) history.csv から LIVE 逸脱 / 昇格 / 当日損益 ──
-    live_today = demo_today = 0.0
-    n_live_today = 0
-    grid_prog = []
+    # ── 2) history.csv: LIVE 逸脱 / 戦略別成績 / SHK_UJ DD ──
+    stats, shk, mr_ac = {}, {'n': 0, 'pnl': 0, 'dd_now': 0, 'stop_jpy': 0}, {}
     try:
         df = load_history()
-        check_live(df, since, flags)
+        check_live(df, start, flags)
         check_grid_live_new_entries(df, flags)
-        grid_prog = check_grid_promotion(df, today, flags)
-        t = df[df['date_jst'] == today]
-        live_today = float(t[t['live']]['profit'].sum())
-        n_live_today = int(t['live'].sum())
-        demo_today = float(t[~t['live']]['profit'].sum())
+        stats = strategy_stats(df, start, ref)
+        shk = check_shk_live(df, flags)
+        mr_ac = mr_ac_brief(df)
     except Exception as e:
         flags.append({'type': 'script_error', 'detail': f'history.csv解析: {e!r}'})
-    margin = check_margin_snapshot(since, flags)
-    heartbeat = check_heartbeat_staleness(flags)
+    margin = check_margin_snapshot(start, flags)
     mr_ac_txt = check_mr_ac_stage(flags)
 
-    # ── 3) MR_AC / MR_CC キルスイッチ ──
-    mr_txts = []
+    # ── 3) MR_AC / MR_CC / BASKET キルスイッチ ──
+    kill_ctx = {}
     for pair, label in MR_PAIRS.items():
         mr = mrs.get(pair)
-        if mr is None:
-            mr_txts.append(f'{label}:NA')
+        if mr is None or mr.get('n', 0) == 0:
+            kill_ctx[label] = 'NA' if mr is None else '待機'
             continue
-        if mr.get('n', 0) == 0:
-            mr_txts.append(f'{label}:待機')
-            continue
-        mr_txts.append(f"{label}:n{mr['n']} PF{float(mr['pf']):.2f} DD{float(mr['max_dd'])/1e4:.1f}万")
+        kill_ctx[label] = (f"全口座n{mr['n']} PF{float(mr['pf']):.2f} 12moPF{float(mr['pf_12mo']):.2f} "
+                           f"DD{float(mr['max_dd'])/1e4:.1f}万/MC95 {float(mr['mc95_jpy'])/1e4:.0f}万")
         kill = mr.get('kill', {})
         if kill.get('TRIGGER'):
             why = [k for k in ('pf12_lt_1', 'dd_gt_mc95') if kill.get(k)]
@@ -522,8 +728,8 @@ def main():
                                     f"maxDD={float(mr['max_dd']):,.0f}/MC95={float(mr['mc95_jpy']):,.0f}円"})
 
     if mr_basket is not None and mr_basket.get('n', 0) > 0:
-        mr_txts.append(f"BASKET:n{mr_basket['n']} PF{float(mr_basket['pf']):.2f} "
-                       f"DD{float(mr_basket['max_dd'])/1e4:.1f}万")
+        kill_ctx['BASKET'] = (f"n{mr_basket['n']} PF{float(mr_basket['pf']):.2f} "
+                              f"DD{float(mr_basket['max_dd'])/1e4:.1f}万")
         bkill = mr_basket.get('kill', {})
         if bkill.get('TRIGGER'):
             why = [k for k in ('pf12_lt_1', 'dd_gt_mc95') if bkill.get(k)]
@@ -533,19 +739,16 @@ def main():
                                     f"maxDD={float(mr_basket['max_dd']):,.0f}/"
                                     f"basket_req_cap_99={float(mr_basket['mc95_jpy']):,.0f}円"})
 
-    grid_txt = grid['summary'].replace('Grid ', '') if grid else 'NA'
-    tail = f"要確認{len(flags)}件:" + ','.join(sorted({f['type'] for f in flags})) \
-        if flags else '異常なし・監視継続'
-    summary = (f"FX {today:%m-%d} 実{live_today:+,.0f}円({n_live_today}) / "
-               f"demo{demo_today:+,.0f}円 / Grid:{grid_txt} / {' '.join(mr_txts)} / {tail}")
+    summary = build_summary(today, stats, mr_ac, shk, hb, flags, window_h)
 
     result = {
         'date': str(today),
         'flags': flags,
         'summary': summary,
-        'context': {'live_window_since': str(since), 'margin_level': margin,
-                    'grid_live_progress': grid_prog, 'heartbeat': heartbeat,
-                    'mr_ac_live': mr_ac_txt},
+        'context': {'window_jst': f'{start:%m-%d %H:%M} - {ref:%m-%d %H:%M}',
+                    'margin_level': margin, 'heartbeat': hb,
+                    'mr_ac_live': mr_ac_txt, 'shk_uj_live': shk,
+                    'mr_kill_review': kill_ctx, 'strategies': stats},
     }
     if args.verbose:
         result['raw'] = raw
